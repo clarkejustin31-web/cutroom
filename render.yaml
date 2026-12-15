@@ -1,0 +1,27 @@
+# One-click deploy on Render: New > Blueprint, then pick this repository.
+# Render asks for the values marked "sync: false" when you create it.
+services:
+  - type: web
+    name: cutroom
+    runtime: docker
+    plan: starter            # a persistent disk needs a paid instance
+    healthCheckPath: /healthz
+    disk:
+      name: cutroom-data
+      mountPath: /data
+      sizeGB: 1              # only the database lives here; videos are in Google Drive
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: PUBLIC_URL      # e.g. https://cutroom.onrender.com or your own domain
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: OWNER_EMAIL
+        sync: false
+      - key: STORAGE_LIMIT_GB
+        value: "500"
+      - key: SESSION_SECRET
+        generateValue: true

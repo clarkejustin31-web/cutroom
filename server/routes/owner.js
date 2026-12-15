@@ -1,0 +1,397 @@
+import express from 'express';
+import { config } from '../config.js';
+import { q, tx, getSetting, setSetting } from '../db.js';
+import { requireOwner, hashPassword } from '../auth.js';
+import { storage } from '../storage/index.js';
+import { GB, httpError, newId, cleanName, baseName } from '../util.js';
+import {
+  STATUSES, getProject, getFolder, getAsset, getVersion, getComment, folderChain, descendantFolderIds,
+  listAssets, listFolders, versionList, commentList, cleanCommentInput, renumber, removeFilesLater,
+  touchAsset, storageSummary, storageLimit, assetCardById,
+} from '../model.js';
+import { exportComments } from '../export.js';
+
+export const owner = express.Router();
+owner.use(requireOwner);
+
+const ownerName = () => getSetting('owner_name') || 'Owner';
+
+// ---------------- overview & projects ----------------
+owner.get('/overview', (req, res) => {
+  const projects = q.all(`
+    SELECT p.id, p.name, p.created_at, p.updated_at,
+      (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id) AS asset_count,
+      (SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = p.id) AS size,
+      (SELECT COUNT(*) FROM comments c JOIN versions v ON v.id = c.version_id JOIN assets a ON a.id = v.asset_id
+        WHERE a.project_id = p.id AND c.seen = 0 AND c.is_owner = 0) AS unseen
+    FROM projects p ORDER BY p.name COLLATE NOCASE`);
+  res.json({
+    projects: projects.map((p) => ({ id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, updatedAt: p.updated_at })),
+    storage: storageSummary(),
+  });
+});
+
+owner.post('/projects', (req, res) => {
+  const t = Date.now();
+  const id = newId();
+  q.run('INSERT INTO projects(id, name, created_at, updated_at) VALUES(?, ?, ?, ?)', id, cleanName(req.body.name, 'Untitled project'), t, t);
+  res.json({ id });
+});
+
+owner.patch('/projects/:id', async (req, res) => {
+  const p = getProject(req.params.id);
+  const name = cleanName(req.body.name, p.name);
+  q.run('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?', name, Date.now(), p.id);
+  if (p.storage_folder_id) await storage.renameFolder(p.storage_folder_id, name);
+  res.json({ ok: true });
+});
+
+owner.delete('/projects/:id', async (req, res) => {
+  const p = getProject(req.params.id);
+  const files = q.all('SELECT v.storage_file_id AS f FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ?', p.id).map((r) => r.f);
+  q.run('DELETE FROM projects WHERE id = ?', p.id);
+  if (p.storage_folder_id) storage.removeFolder(p.storage_folder_id).catch((e) => console.error(e.message));
+  else removeFilesLater(files);
+  res.json({ ok: true });
+});
+
+owner.get('/projects/:id/contents', (req, res) => {
+  const p = getProject(req.params.id);
+  const folderId = req.query.folder || null;
+  if (folderId) {
+    const f = getFolder(folderId);
+    if (f.project_id !== p.id) throw httpError(404, 'Folder not found');
+  }
+  res.json({
+    project: { id: p.id, name: p.name },
+    folderId,
+    path: folderChain(folderId),
+    folders: listFolders(p.id, folderId),
+    assets: listAssets(p.id, folderId),
+  });
+});
+
+owner.get('/projects/:id/folders', (req, res) => {
+  const p = getProject(req.params.id);
+  res.json({ folders: q.all('SELECT id, name, parent_id AS parentId FROM folders WHERE project_id = ? ORDER BY name COLLATE NOCASE', p.id) });
+});
+
+// ---------------- folders ----------------
+owner.post('/folders', (req, res) => {
+  const p = getProject(req.body.projectId);
+  const parentId = req.body.parentId || null;
+  if (parentId && getFolder(parentId).project_id !== p.id) throw httpError(400, 'Parent folder is in another project');
+  const id = newId();
+  q.run('INSERT INTO folders(id, project_id, parent_id, name, created_at) VALUES(?, ?, ?, ?, ?)', id, p.id, parentId, cleanName(req.body.name, 'New folder'), Date.now());
+  res.json({ id });
+});
+
+owner.patch('/folders/:id', (req, res) => {
+  const f = getFolder(req.params.id);
+  if (req.body.name !== undefined) q.run('UPDATE folders SET name = ? WHERE id = ?', cleanName(req.body.name, f.name), f.id);
+  if (req.body.parentId !== undefined) {
+    const parentId = req.body.parentId || null;
+    if (parentId) {
+      if (descendantFolderIds(f.id).includes(parentId)) throw httpError(400, "A folder can't go inside itself");
+      if (getFolder(parentId).project_id !== f.project_id) throw httpError(400, 'Folder is in another project');
+    }
+    q.run('UPDATE folders SET parent_id = ? WHERE id = ?', parentId, f.id);
+  }
+  res.json({ ok: true });
+});
+
+owner.delete('/folders/:id', (req, res) => {
+  const f = getFolder(req.params.id);
+  const ids = descendantFolderIds(f.id);
+  const files = q
+    .all(`SELECT v.storage_file_id AS f FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.folder_id IN (${ids.map(() => '?').join(',')})`, ...ids)
+    .map((r) => r.f);
+  q.run('DELETE FROM folders WHERE id = ?', f.id);
+  removeFilesLater(files);
+  res.json({ ok: true });
+});
+
+// ---------------- assets & versions ----------------
+owner.get('/assets/:id', (req, res) => {
+  const a = getAsset(req.params.id);
+  const p = getProject(a.project_id);
+  res.json({
+    asset: assetCardById(a.id),
+    project: { id: p.id, name: p.name },
+    path: folderChain(a.folder_id),
+    versions: versionList(a.id, { download: true }),
+  });
+});
+
+owner.patch('/assets/:id', (req, res) => {
+  const a = getAsset(req.params.id);
+  const b = req.body;
+  tx(() => {
+    if (b.name !== undefined) q.run('UPDATE assets SET name = ? WHERE id = ?', cleanName(b.name, a.name), a.id);
+    if (b.status !== undefined) {
+      if (!STATUSES.includes(b.status)) throw httpError(400, 'Unknown status');
+      q.run('UPDATE assets SET status = ? WHERE id = ?', b.status, a.id);
+    }
+    if (b.folderId !== undefined) {
+      const fid = b.folderId || null;
+      if (fid && getFolder(fid).project_id !== a.project_id) throw httpError(400, 'Folder is in another project');
+      q.run('UPDATE assets SET folder_id = ? WHERE id = ?', fid, a.id);
+    }
+    touchAsset(a.id);
+  });
+  res.json({ asset: assetCardById(a.id) });
+});
+
+owner.delete('/assets/:id', (req, res) => {
+  const a = getAsset(req.params.id);
+  const files = q.all('SELECT storage_file_id AS f FROM versions WHERE asset_id = ?', a.id).map((r) => r.f);
+  q.run('DELETE FROM assets WHERE id = ?', a.id);
+  removeFilesLater(files);
+  res.json({ ok: true });
+});
+
+// Drop one asset onto another: its versions go on top of the target's stack.
+owner.post('/assets/:id/stack', (req, res) => {
+  const target = getAsset(req.params.id);
+  const source = getAsset(req.body.sourceId);
+  if (source.id === target.id) throw httpError(400, "Can't stack an asset onto itself");
+  if (source.project_id !== target.project_id) throw httpError(400, 'Assets are in different projects');
+  tx(() => {
+    const base = q.get('SELECT COALESCE(MAX(position), 0) AS n FROM versions WHERE asset_id = ?', target.id).n;
+    q.all('SELECT id FROM versions WHERE asset_id = ? ORDER BY position', source.id).forEach((v, i) =>
+      q.run('UPDATE versions SET asset_id = ?, position = ? WHERE id = ?', target.id, base + i + 1, v.id)
+    );
+    q.run("UPDATE shares SET target_id = ? WHERE scope = 'asset' AND target_id = ?", target.id, source.id);
+    // Like Frame.io, the stack takes the name of its newest version.
+    q.run(
+      "UPDATE assets SET name = ?, status = CASE WHEN status IN ('approved', 'changes') THEN 'needs_review' ELSE status END WHERE id = ?",
+      source.name, target.id
+    );
+    q.run('DELETE FROM assets WHERE id = ?', source.id);
+    touchAsset(target.id);
+  });
+  res.json({ asset: assetCardById(target.id) });
+});
+
+owner.post('/assets/:id/order', (req, res) => {
+  const a = getAsset(req.params.id);
+  const ids = Array.isArray(req.body.versionIds) ? req.body.versionIds : [];
+  const have = q.all('SELECT id FROM versions WHERE asset_id = ?', a.id).map((r) => r.id);
+  if (ids.length !== have.length || !have.every((id) => ids.includes(id))) throw httpError(400, 'Version list does not match this stack');
+  tx(() => ids.forEach((id, i) => q.run('UPDATE versions SET position = ? WHERE id = ?', i + 1, id)));
+  res.json({ versions: versionList(a.id, { download: true }) });
+});
+
+owner.post('/versions/:id/unstack', (req, res) => {
+  const v = getVersion(req.params.id);
+  const a = getAsset(v.asset_id);
+  const count = q.get('SELECT COUNT(*) AS n FROM versions WHERE asset_id = ?', a.id).n;
+  if (count < 2) throw httpError(400, 'This asset has only one version');
+  const id = newId();
+  tx(() => {
+    const t = Date.now();
+    q.run('INSERT INTO assets(id, project_id, folder_id, name, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)', id, a.project_id, a.folder_id, baseName(v.file_name), 'none', t, t);
+    q.run('UPDATE versions SET asset_id = ?, position = 1 WHERE id = ?', id, v.id);
+    renumber(a.id);
+    touchAsset(a.id);
+  });
+  res.json({ assetId: id });
+});
+
+owner.patch('/versions/:id', (req, res) => {
+  const v = getVersion(req.params.id);
+  if (req.body.fps !== undefined) {
+    const fps = Number(req.body.fps);
+    if (!(fps > 1 && fps < 1000)) throw httpError(400, 'Invalid frame rate');
+    q.run('UPDATE versions SET fps = ? WHERE id = ?', fps, v.id);
+  }
+  res.json({ ok: true });
+});
+
+owner.delete('/versions/:id', (req, res) => {
+  const v = getVersion(req.params.id);
+  let assetDeleted = false;
+  tx(() => {
+    q.run('DELETE FROM versions WHERE id = ?', v.id);
+    const left = q.get('SELECT COUNT(*) AS n FROM versions WHERE asset_id = ?', v.asset_id).n;
+    if (left === 0) {
+      q.run('DELETE FROM assets WHERE id = ?', v.asset_id);
+      assetDeleted = true;
+    } else renumber(v.asset_id);
+  });
+  removeFilesLater([v.storage_file_id]);
+  res.json({ ok: true, assetDeleted });
+});
+
+// ---------------- comments ----------------
+owner.get('/versions/:id/comments', (req, res) => {
+  const v = getVersion(req.params.id);
+  res.json({ comments: commentList(v.id, { forOwner: true }) });
+});
+
+owner.post('/versions/:id/seen', (req, res) => {
+  const v = getVersion(req.params.id);
+  q.run('UPDATE comments SET seen = 1 WHERE version_id = ? AND seen = 0', v.id);
+  res.json({ ok: true });
+});
+
+owner.post('/versions/:id/comments', (req, res) => {
+  const v = getVersion(req.params.id);
+  const parentId = req.body.parentId || null;
+  if (parentId) {
+    const parent = getComment(parentId);
+    if (parent.version_id !== v.id || parent.parent_id) throw httpError(400, 'Invalid reply');
+  }
+  const c = cleanCommentInput(req.body, v, { isReply: !!parentId });
+  const t = Date.now();
+  const id = newId();
+  q.run(
+    `INSERT INTO comments(id, version_id, parent_id, kind, author_name, is_owner, body, time_in, time_out, annotation, seen, created_at, updated_at)
+     VALUES(?, ?, ?, 'comment', ?, 1, ?, ?, ?, ?, 1, ?, ?)`,
+    id, v.id, parentId, ownerName(), c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, t, t
+  );
+  touchAsset(v.asset_id);
+  res.json({ id });
+});
+
+owner.patch('/comments/:id', (req, res) => {
+  const c = getComment(req.params.id);
+  if (req.body.completed !== undefined) q.run('UPDATE comments SET completed = ? WHERE id = ?', !!req.body.completed, c.id);
+  if (req.body.body !== undefined) {
+    if (!c.is_owner) throw httpError(403, "You can only edit your own comments");
+    const body = String(req.body.body).trim().slice(0, 5000);
+    if (!body) throw httpError(400, 'Comment is empty');
+    q.run('UPDATE comments SET body = ?, updated_at = ? WHERE id = ?', body, Date.now(), c.id);
+  }
+  res.json({ ok: true });
+});
+
+owner.delete('/comments/:id', (req, res) => {
+  const c = getComment(req.params.id);
+  q.run('DELETE FROM comments WHERE id = ?', c.id);
+  res.json({ ok: true });
+});
+
+owner.get('/versions/:id/export', (req, res) => {
+  const v = getVersion(req.params.id);
+  const a = getAsset(v.asset_id);
+  const { filename, type, body } = exportComments(v, a, String(req.query.format || 'csv'), String(req.query.start || ''));
+  res.set('Content-Type', type);
+  res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.send(body);
+});
+
+// ---------------- review links ----------------
+function shareOut(s) {
+  let targetName = null;
+  if (s.scope === 'folder') targetName = q.get('SELECT name FROM folders WHERE id = ?', s.target_id)?.name;
+  if (s.scope === 'asset') targetName = q.get('SELECT name FROM assets WHERE id = ?', s.target_id)?.name;
+  return {
+    id: s.id,
+    url: `${config.publicUrl}/r/${s.token}`,
+    projectId: s.project_id,
+    scope: s.scope,
+    targetId: s.target_id,
+    targetName,
+    name: s.name,
+    hasPassword: !!s.password_hash,
+    expiresAt: s.expires_at,
+    allowDownload: !!s.allow_download,
+    allowComments: !!s.allow_comments,
+    allowApprove: !!s.allow_approve,
+    showVersions: !!s.show_versions,
+    disabled: !!s.disabled,
+    views: s.views,
+    lastViewedAt: s.last_viewed_at,
+    createdAt: s.created_at,
+  };
+}
+
+owner.get('/shares', (req, res) => {
+  const rows = req.query.projectId
+    ? q.all('SELECT * FROM shares WHERE project_id = ? ORDER BY created_at DESC', req.query.projectId)
+    : q.all('SELECT * FROM shares ORDER BY created_at DESC');
+  res.json({ shares: rows.map(shareOut) });
+});
+
+function shareFields(b, existing) {
+  const out = {};
+  if (b.name !== undefined) out.name = cleanName(b.name, 'Review link');
+  if (b.password !== undefined) out.password_hash = b.password ? hashPassword(b.password) : null;
+  if (b.expiresAt !== undefined) out.expires_at = b.expiresAt ? Number(b.expiresAt) : null;
+  for (const [k, col] of [['allowDownload', 'allow_download'], ['allowComments', 'allow_comments'], ['allowApprove', 'allow_approve'], ['showVersions', 'show_versions'], ['disabled', 'disabled']]) {
+    if (b[k] !== undefined) out[col] = b[k] ? 1 : 0;
+  }
+  return { ...existing, ...out };
+}
+
+owner.post('/shares', (req, res) => {
+  const b = req.body;
+  const p = getProject(b.projectId);
+  const scope = b.scope || 'project';
+  let targetId = null;
+  if (scope === 'folder') {
+    targetId = b.targetId;
+    if (getFolder(targetId).project_id !== p.id) throw httpError(400, 'Folder is in another project');
+  } else if (scope === 'asset') {
+    targetId = b.targetId;
+    if (getAsset(targetId).project_id !== p.id) throw httpError(400, 'Asset is in another project');
+  } else if (scope !== 'project') throw httpError(400, 'Unknown share scope');
+  const f = shareFields(b, { name: 'Review link', password_hash: null, expires_at: null, allow_download: 1, allow_comments: 1, allow_approve: 1, show_versions: 1, disabled: 0 });
+  const id = newId();
+  q.run(
+    `INSERT INTO shares(id, token, project_id, scope, target_id, name, password_hash, expires_at, allow_download, allow_comments, allow_approve, show_versions, disabled, created_at)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, Date.now()
+  );
+  res.json({ share: shareOut(q.get('SELECT * FROM shares WHERE id = ?', id)) });
+});
+
+owner.patch('/shares/:id', (req, res) => {
+  const s = q.get('SELECT * FROM shares WHERE id = ?', req.params.id);
+  if (!s) throw httpError(404, 'Review link not found');
+  const f = shareFields(req.body, s);
+  q.run(
+    'UPDATE shares SET name = ?, password_hash = ?, expires_at = ?, allow_download = ?, allow_comments = ?, allow_approve = ?, show_versions = ?, disabled = ? WHERE id = ?',
+    f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, s.id
+  );
+  res.json({ share: shareOut(q.get('SELECT * FROM shares WHERE id = ?', s.id)) });
+});
+
+owner.delete('/shares/:id', (req, res) => {
+  q.run('DELETE FROM shares WHERE id = ?', req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------------- settings ----------------
+owner.get('/settings', async (req, res) => {
+  let account = null;
+  let accountError = null;
+  try {
+    account = await storage.accountInfo();
+  } catch (e) {
+    accountError = e.message;
+  }
+  const root = getSetting('drive_root_folder_id');
+  res.json({
+    mode: config.storage,
+    ownerEmail: getSetting('owner_email') || req.owner.email || null,
+    ownerName: ownerName(),
+    storageLimitGb: Math.round((storageLimit() / GB) * 100) / 100,
+    storage: storageSummary(),
+    account,
+    accountError,
+    driveFolderUrl: config.storage === 'drive' && root ? `https://drive.google.com/drive/folders/${root}` : null,
+  });
+});
+
+owner.patch('/settings', (req, res) => {
+  const b = req.body;
+  if (b.storageLimitGb !== undefined) {
+    const gb = Number(b.storageLimitGb);
+    if (!(gb > 0 && gb < 1e6)) throw httpError(400, 'Storage limit must be a positive number of GB');
+    setSetting('storage_limit_bytes', Math.round(gb * GB));
+  }
+  if (b.ownerName !== undefined) setSetting('owner_name', cleanName(b.ownerName, 'Owner').slice(0, 80));
+  res.json({ ok: true });
+});

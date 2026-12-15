@@ -1,0 +1,19 @@
+{
+  "name": "cutroom",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted video review and approval, stored in your Google Drive.",
+  "type": "module",
+  "main": "server/index.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning test/e2e.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "htm": "^3.1.1",
+    "preact": "^10.27.0"
+  }
+}
