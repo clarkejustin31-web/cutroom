@@ -25,7 +25,10 @@ authRoutes.get('/api/session', (req, res) => {
 authRoutes.get('/auth/google', (req, res) => {
   if (config.storage !== 'drive') return res.redirect('/');
   const state = crypto.randomBytes(16).toString('base64url');
-  setCookie(res, 'cr_oauth', makeToken({ state }, 10 * 60 * 1000), 10 * 60 * 1000);
+  // PKCE: the code Google returns is useless without this verifier, which never leaves our cookie.
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  setCookie(res, 'cr_oauth', makeToken({ state, verifier }, 10 * 60 * 1000), 10 * 60 * 1000);
   const needConsent = req.query.reconnect === '1' || !getSetting('google_refresh_token');
   const url = new URL(config.googleAuthUrl);
   url.search = new URLSearchParams({
@@ -36,19 +39,34 @@ authRoutes.get('/auth/google', (req, res) => {
     access_type: 'offline',
     include_granted_scopes: 'true',
     prompt: needConsent ? 'consent' : 'select_account',
-    login_hint: config.ownerEmail,
     state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
   }).toString();
   res.redirect(url.toString());
 });
 
-const fail = (res, msg) => res.redirect(`/?authError=${encodeURIComponent(msg)}`);
+// Errors travel in the URL as short codes, and the page maps them to fixed text, so a
+// crafted link can't make the sign-in page show an attacker's message.
+const AUTH_ERRORS = {
+  cancelled: 'Sign-in was cancelled.',
+  expired: 'Sign-in expired. Please try again.',
+  google: 'Google sign-in failed. Please try again.',
+  email: 'Could not read a verified email address from your Google account.',
+  account: "This Google account can't sign in to this Cutroom. Choose the account that owns it.",
+  drive: 'Google Drive access was not granted. Sign in again and tick the box that lets Cutroom see and manage the files it creates.',
+};
+export const authErrorMessage = (code) => AUTH_ERRORS[code] || (code ? AUTH_ERRORS.google : '');
+const fail = (res, code, detail) => {
+  if (detail) console.warn(`[auth] sign-in failed (${code}): ${detail}`);
+  res.redirect(`/?authError=${code}`);
+};
 
 authRoutes.get('/auth/google/callback', async (req, res) => {
   const saved = readToken(parseCookies(req).cr_oauth);
   clearCookie(res, 'cr_oauth');
-  if (req.query.error) return fail(res, req.query.error === 'access_denied' ? 'Sign-in was cancelled.' : `Google sign-in failed: ${req.query.error}`);
-  if (!saved || saved.state !== req.query.state) return fail(res, 'Sign-in expired. Please try again.');
+  if (req.query.error) return fail(res, req.query.error === 'access_denied' ? 'cancelled' : 'google', String(req.query.error).slice(0, 100));
+  if (!saved || saved.state !== req.query.state) return fail(res, 'expired');
 
   const tokenRes = await fetch(config.googleTokenUrl, {
     method: 'POST',
@@ -59,19 +77,18 @@ authRoutes.get('/auth/google/callback', async (req, res) => {
       client_secret: config.googleClientSecret,
       redirect_uri: redirectUri(),
       grant_type: 'authorization_code',
+      ...(saved.verifier ? { code_verifier: saved.verifier } : {}),
     }),
   });
   const tok = await tokenRes.json().catch(() => ({}));
-  if (!tokenRes.ok || !tok.access_token) return fail(res, `Google sign-in failed (${tok.error_description || tok.error || tokenRes.status}).`);
+  if (!tokenRes.ok || !tok.access_token) return fail(res, 'google', `token exchange: ${tok.error || tokenRes.status} ${tok.error_description || ''}`);
 
   const infoRes = await fetch(config.googleUserinfoUrl, { headers: { authorization: `Bearer ${tok.access_token}` } });
   const info = await infoRes.json().catch(() => ({}));
   const email = String(info.email || '').toLowerCase();
-  if (!email || info.email_verified === false) return fail(res, 'Could not read a verified email from your Google account.');
-  if (email !== config.ownerEmail) return fail(res, `You signed in as ${email}, but this Cutroom belongs to ${config.ownerEmail}.`);
-  if (!String(tok.scope || '').split(' ').includes(DRIVE_SCOPE)) {
-    return fail(res, 'Google Drive access was not granted. Sign in again and tick the box that lets Cutroom see and manage the files it creates.');
-  }
+  if (!email || info.email_verified === false) return fail(res, 'email');
+  if (email !== config.ownerEmail) return fail(res, 'account', 'a different Google account tried to sign in');
+  if (!String(tok.scope || '').split(' ').includes(DRIVE_SCOPE)) return fail(res, 'drive');
 
   if (tok.refresh_token) setSetting('google_refresh_token', tok.refresh_token);
   if (!getSetting('google_refresh_token')) return res.redirect('/auth/google?reconnect=1');

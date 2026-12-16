@@ -18,7 +18,13 @@ function parseTc(str, fps) {
   const base = Math.round(fps || 24);
   return ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * base + Number(m[4]);
 }
-const csvCell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+// A leading = + - @ (or tab/return) makes spreadsheet apps run the cell as a formula,
+// so a reviewer's comment could become a live formula. Prefix those with an apostrophe.
+const csvCell = (s) => {
+  let v = String(s ?? '');
+  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  return `"${v.replace(/"/g, '""')}"`;
+};
 
 export function exportComments(version, asset, format, start) {
   const fps = version.fps || 24;

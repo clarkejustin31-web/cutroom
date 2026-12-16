@@ -7,7 +7,6 @@ import { ReviewApp } from './pages/ReviewApp.js';
 import { Icon } from './icons.js';
 
 function Login({ session }) {
-  const err = new URLSearchParams(location.search).get('authError');
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState('');
   return html`<div class="login">
@@ -15,7 +14,6 @@ function Login({ session }) {
       <img src="/favicon.svg" alt="" width="48" height="48" />
       <h1>Cutroom</h1>
       <p class="muted-text">Video review and approval, stored in your Google Drive.</p>
-      ${err && html`<div class="err-box">${err}</div>`}
       ${session.mode === 'drive'
         ? html`<a class="btn btn-primary btn-lg google-btn" href="/auth/google" data-native><${Icon} name="drive" size=${18} />Sign in with Google</a>
           <p class="muted-text small">Cutroom only gets access to the files it creates in a “Cutroom” folder, never the rest of your Drive.</p>`
@@ -46,7 +44,14 @@ function App() {
   }, [!!review]);
   if (review) return html`<${ReviewApp} token=${review[1]} /><${Overlays} />`;
   if (!session) return html`<div class="page-center"><${Spinner} size=${32} /></div>`;
-  if (!session.authenticated) return html`<${Login} session=${session} />`;
+  if (!session.authenticated) {
+    // In Google Drive mode the public home page (served by the server at /) has the sign-in button.
+    if (session.mode === 'drive') {
+      location.replace('/');
+      return html`<div class="page-center"><${Spinner} size=${32} /></div>`;
+    }
+    return html`<${Login} session=${session} />`;
+  }
   return html`<${OwnerApp} session=${session} /><${Overlays} />`;
 }
 

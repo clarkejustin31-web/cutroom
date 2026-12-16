@@ -113,6 +113,8 @@ Browsers can play **H.264 / H.265 MP4 or MOV**, WebM, and most images and audio.
 | `PORT` | `3000` | Port to listen on |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | From step 2a. When set, files are stored in Drive |
 | `OWNER_EMAIL` | — | The only Google account allowed to sign in |
+| `OPERATOR_NAME` | — | Your name or studio name, shown on the public home page, Privacy Policy and Terms |
+| `SUPPORT_EMAIL` | — | Contact address shown publicly on those pages (Google verification needs one) |
 | `STORAGE_LIMIT_GB` | `500` | Cutroom's storage cap (also editable in Settings) |
 | `DRIVE_FOLDER_NAME` | `Cutroom` | Name of the top folder in your Drive |
 | `DATA_DIR` | `./data` | Where the database is kept |

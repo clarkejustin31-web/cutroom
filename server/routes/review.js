@@ -64,6 +64,10 @@ function reviewCard(s, a) {
 }
 
 function shareInfo(s, unlocked) {
+  // A locked link reveals nothing about what is behind it.
+  if (s.password_hash && !unlocked) {
+    return { name: '', title: 'Protected review', projectName: 'Protected review', scope: s.scope, needPassword: true };
+  }
   const p = getProject(s.project_id);
   let title = p.name;
   if (s.scope === 'folder') title = q.get('SELECT name FROM folders WHERE id = ?', s.target_id)?.name || title;
@@ -91,9 +95,10 @@ review.get('/', (req, res) => {
   res.json({ share: shareInfo(req.share, unlocked) });
 });
 
-review.post('/unlock', (req, res) => {
+review.post('/unlock', async (req, res) => {
   rateLimit(`unlock:${req.share.id}:${req.ip}`);
-  if (!verifyPassword(String(req.body.password || ''), req.share.password_hash)) throw httpError(403, 'Wrong password');
+  rateLimit(`unlock:${req.share.id}`, 60); // all guesses on this link, from anywhere
+  if (!(await verifyPassword(String(req.body.password || ''), req.share.password_hash))) throw httpError(403, 'Wrong password');
   unlockShare(res, req.share);
   res.json({ share: shareInfo(req.share, true) });
 });
@@ -119,7 +124,7 @@ review.get('/contents', (req, res) => {
 review.get('/assets/:id', (req, res) => {
   const s = req.share;
   const a = scopedAsset(s, req.params.id);
-  let versions = versionList(a.id, { download: !!s.allow_download });
+  let versions = versionList(a.id, { download: !!s.allow_download, share: s.id });
   if (!s.show_versions) versions = versions.slice(-1).map((v) => ({ ...v, number: 1 }));
   let path = folderChain(a.folder_id);
   if (s.scope === 'folder') path = path.slice(path.findIndex((f) => f.id === s.target_id));
@@ -146,7 +151,9 @@ review.post('/versions/:vid/comments', (req, res) => {
   if (!s.allow_comments) throw httpError(403, 'Comments are turned off for this link');
   const v = scopedVersion(s, req.params.vid);
   const who = reviewer(req);
-  rateLimit(`comment:${s.id}:${req.ip}`, 120, 60 * 1000);
+  rateLimit(`comment:${s.id}:${req.ip}`, 30, 60 * 1000);
+  const n = q.get('SELECT COUNT(*) AS n FROM comments WHERE version_id = ? AND share_id = ?', v.id, s.id).n;
+  if (n >= 1000) throw httpError(429, 'This version has reached the comment limit for this link');
   const parentId = req.body.parentId || null;
   if (parentId) {
     const parent = getComment(parentId);
@@ -169,6 +176,8 @@ function ownComment(req) {
   scopedVersion(req.share, c.version_id);
   const key = reviewerHash(req);
   if (c.is_owner || !key || c.author_key !== key) throw httpError(403, 'You can only change your own comments');
+  if (c.kind !== 'comment') throw httpError(403, 'Approvals and change requests are part of the record and cannot be edited');
+  if (!req.share.allow_comments) throw httpError(403, 'Comments are turned off for this link');
   return c;
 }
 
@@ -182,6 +191,10 @@ review.patch('/comments/:cid', (req, res) => {
 
 review.delete('/comments/:cid', (req, res) => {
   const c = ownComment(req);
+  // Deleting a comment would also delete everyone's replies to it.
+  if (q.get('SELECT 1 FROM comments WHERE parent_id = ? LIMIT 1', c.id)) {
+    throw httpError(409, 'This comment has replies, so it cannot be deleted. You can edit it instead.');
+  }
   q.run('DELETE FROM comments WHERE id = ?', c.id);
   res.json({ ok: true });
 });

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { config } from './config.js';
 import { getSetting, setSetting } from './db.js';
 import { httpError } from './util.js';
@@ -55,18 +56,26 @@ export const clearCookie = (res, name) => setCookie(res, name, '', 0);
 const SESSION_COOKIE = 'cr_session';
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 
+// A random value stored with the install. Every owner session carries it, and signing
+// out replaces it, so a copied or stolen session cookie stops working everywhere.
+function sessionEpoch() {
+  let e = getSetting('session_epoch');
+  if (!e) setSetting('session_epoch', (e = crypto.randomBytes(12).toString('base64url')));
+  return e;
+}
 export function startOwnerSession(res, email) {
-  setCookie(res, SESSION_COOKIE, makeToken({ role: 'owner', email }, SESSION_TTL), SESSION_TTL);
+  setCookie(res, SESSION_COOKIE, makeToken({ role: 'owner', email, sv: sessionEpoch() }, SESSION_TTL), SESSION_TTL);
 }
 export function ownerFromReq(req) {
   const t = readToken(parseCookies(req)[SESSION_COOKIE]);
-  if (!t || t.role !== 'owner') return null;
+  if (!t || t.role !== 'owner' || t.sv !== sessionEpoch()) return null;
   // A session is only valid for the account that owns this install.
   const owner = getSetting('owner_email');
   if (config.storage === 'drive' && (!owner || owner !== t.email)) return null;
   return t;
 }
 export function endOwnerSession(res) {
+  setSetting('session_epoch', crypto.randomBytes(12).toString('base64url'));
   clearCookie(res, SESSION_COOKIE);
 }
 export function requireOwner(req, res, next) {
@@ -94,29 +103,35 @@ export function hashPassword(pw) {
   const hash = crypto.scryptSync(String(pw), salt, 32).toString('base64url');
   return `${salt}:${hash}`;
 }
-export function verifyPassword(pw, stored) {
+const scryptAsync = promisify(crypto.scrypt);
+// Async so a stream of password guesses can't stall every other request.
+export async function verifyPassword(pw, stored) {
   if (!stored) return false;
   const [salt, hash] = stored.split(':');
-  const got = crypto.scryptSync(String(pw), salt, 32).toString('base64url');
+  const got = (await scryptAsync(String(pw).slice(0, 200), salt, 32)).toString('base64url');
   return safeEqual(got, hash);
 }
 
 // ---- Signed media URLs ----
 // Video/thumbnail URLs carry a signature so <video src> works for clients without
 // cookies or headers. Expiry snaps to 12h windows so URLs stay cacheable.
+// URLs handed out through a review link carry that link's id, so switching the link
+// off, letting it expire or turning downloads off also stops its media URLs.
 const WINDOW = 12 * 3600 * 1000;
-export function signedUrl(kind, versionId, { download = false } = {}) {
+export function signedUrl(kind, versionId, { download = false, share = null } = {}) {
   const exp = (Math.floor(Date.now() / WINDOW) + 2) * WINDOW;
   const d = download ? 1 : 0;
-  const s = sign(`${kind}:${versionId}:${exp}:${d}`);
-  return `/${kind}/${versionId}?e=${exp}&d=${d}&s=${s}`;
+  const h = share || '';
+  const s = sign(`${kind}:${versionId}:${exp}:${d}:${h}`);
+  return `/${kind}/${versionId}?e=${exp}&d=${d}${h ? `&h=${h}` : ''}&s=${s}`;
 }
 export function checkSignedUrl(kind, versionId, query) {
   const exp = Number(query.e);
   const d = query.d === '1' ? 1 : 0;
+  const h = typeof query.h === 'string' ? query.h : '';
   if (!exp || exp < Date.now()) return null;
-  if (!safeEqual(sign(`${kind}:${versionId}:${exp}:${d}`), String(query.s || ''))) return null;
-  return { download: d === 1 };
+  if (!safeEqual(sign(`${kind}:${versionId}:${exp}:${d}:${h}`), String(query.s || ''))) return null;
+  return { download: d === 1, shareId: h || null };
 }
 
 // Tiny in-memory limiter for password guesses.
@@ -128,3 +143,8 @@ export function rateLimit(key, max = 10, windowMs = 10 * 60 * 1000) {
   a.push(t);
   attempts.set(key, a);
 }
+// Forget old entries so the map can't grow without limit.
+setInterval(() => {
+  const cutoff = Date.now() - 3600 * 1000;
+  for (const [k, a] of attempts) if (!a.length || a[a.length - 1] < cutoff) attempts.delete(k);
+}, 10 * 60 * 1000).unref();

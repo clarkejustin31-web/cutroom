@@ -113,7 +113,7 @@ export function listFolders(projectId, parentId) {
     .map((f) => ({ id: f.id, name: f.name, parentId: f.parent_id, itemCount: f.item_count, cover: f.cover_id ? signedUrl('thumb', f.cover_id) : null }));
 }
 
-export function versionList(assetId, { download = false } = {}) {
+export function versionList(assetId, { download = false, share = null } = {}) {
   return q
     .all(
       `SELECT v.id, v.asset_id, v.position, v.file_name, v.mime, v.kind, v.size, v.duration, v.width, v.height, v.fps, v.playable, v.created_at,
@@ -122,10 +122,10 @@ export function versionList(assetId, { download = false } = {}) {
        FROM versions v WHERE v.asset_id = ? ORDER BY v.position`,
       assetId
     )
-    .map((v) => versionOut(v, { download }));
+    .map((v) => versionOut(v, { download, share }));
 }
 
-export function versionOut(v, { download = false } = {}) {
+export function versionOut(v, { download = false, share = null } = {}) {
   return {
     id: v.id,
     assetId: v.asset_id,
@@ -141,11 +141,11 @@ export function versionOut(v, { download = false } = {}) {
     playable: !!v.playable,
     createdAt: v.created_at,
     commentCount: v.comment_count ?? 0,
-    src: signedUrl('media', v.id),
+    src: signedUrl('media', v.id, { share }),
     thumb: v.has_thumb ? signedUrl('thumb', v.id) : null,
     filmstrip: v.has_strip ? signedUrl('filmstrip', v.id) : null,
     filmstripFrames: v.filmstrip_frames || 0,
-    download: download ? signedUrl('media', v.id, { download: true }) : null,
+    download: download ? signedUrl('media', v.id, { download: true, share }) : null,
   };
 }
 
@@ -175,9 +175,11 @@ const TOOLS = new Set(['pen', 'line', 'arrow', 'rect', 'ellipse']);
 function cleanAnnotation(a) {
   if (!a) return null;
   if (typeof a !== 'object' || !Array.isArray(a.shapes)) throw httpError(400, 'Invalid drawing');
-  const shapes = a.shapes.slice(0, 300).map((s) => {
+  let budget = 6000; // points across the whole drawing: plenty for real sketches
+  const shapes = a.shapes.slice(0, 200).map((s) => {
     if (!TOOLS.has(s?.t)) throw httpError(400, 'Invalid drawing tool');
-    const pts = Array.isArray(s.p) ? s.p.slice(0, 4000) : [];
+    const pts = Array.isArray(s.p) ? s.p.slice(0, Math.max(0, budget)) : [];
+    budget -= pts.length;
     if (pts.length < 1) throw httpError(400, 'Invalid drawing');
     return {
       t: s.t,

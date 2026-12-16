@@ -1,7 +1,7 @@
 import express from 'express';
 import { config } from '../config.js';
 import { q, tx, getSetting, setSetting } from '../db.js';
-import { requireOwner, hashPassword } from '../auth.js';
+import { requireOwner, hashPassword, signedUrl } from '../auth.js';
 import { storage } from '../storage/index.js';
 import { GB, httpError, newId, cleanName, baseName } from '../util.js';
 import {
@@ -27,6 +27,43 @@ owner.get('/overview', (req, res) => {
     FROM projects p ORDER BY p.name COLLATE NOCASE`);
   res.json({
     projects: projects.map((p) => ({ id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, updatedAt: p.updated_at })),
+    storage: storageSummary(),
+  });
+});
+
+// The signed-in home page: what needs attention across every project.
+owner.get('/dashboard', (req, res) => {
+  const statusCounts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+  for (const r of q.all('SELECT status, COUNT(*) AS n FROM assets GROUP BY status')) statusCounts[r.status] = r.n;
+  const comments = q.all(`
+    SELECT c.id, c.kind, c.author_name, c.body, c.created_at, c.time_in, c.seen,
+      v.id AS version_id, v.position, a.id AS asset_id, a.name AS asset_name, p.id AS project_id, p.name AS project_name
+    FROM comments c JOIN versions v ON v.id = c.version_id JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id
+    WHERE c.is_owner = 0
+    ORDER BY c.created_at DESC LIMIT 12`);
+  const uploads = q.all(`
+    SELECT v.id, v.position, v.kind, v.size, v.created_at, v.thumb IS NOT NULL AS has_thumb,
+      a.id AS asset_id, a.name AS asset_name, a.status, p.id AS project_id, p.name AS project_name
+    FROM versions v JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id
+    WHERE v.position = (SELECT MAX(position) FROM versions WHERE asset_id = v.asset_id)
+    ORDER BY v.created_at DESC LIMIT 8`);
+  const now = Date.now();
+  const links = q.get('SELECT COUNT(*) AS n, COALESCE(SUM(views), 0) AS views FROM shares WHERE disabled = 0 AND (expires_at IS NULL OR expires_at > ?)', now);
+  res.json({
+    ownerName: ownerName(),
+    statusCounts,
+    unseen: q.get('SELECT COUNT(*) AS n FROM comments WHERE seen = 0 AND is_owner = 0').n,
+    activeLinks: links.n,
+    linkViews: links.views,
+    comments: comments.map((c) => ({
+      id: c.id, kind: c.kind, author: c.author_name, body: String(c.body).slice(0, 280), createdAt: c.created_at, timeIn: c.time_in, seen: !!c.seen,
+      versionId: c.version_id, version: c.position, assetId: c.asset_id, assetName: c.asset_name, projectId: c.project_id, projectName: c.project_name,
+    })),
+    uploads: uploads.map((u) => ({
+      versionId: u.id, version: u.position, kind: u.kind, size: u.size, createdAt: u.created_at, status: u.status,
+      thumb: u.has_thumb ? signedUrl('thumb', u.id) : null,
+      assetId: u.asset_id, assetName: u.asset_name, projectId: u.project_id, projectName: u.project_name,
+    })),
     storage: storageSummary(),
   });
 });

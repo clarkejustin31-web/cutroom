@@ -14,9 +14,14 @@ export const config = {
   dataDir: path.resolve(env.DATA_DIR || './data'),
   // "drive" stores files in Google Drive; "local" stores them on this server's disk.
   storage: (env.STORAGE || (env.GOOGLE_CLIENT_ID ? 'drive' : 'local')).toLowerCase(),
-  googleClientId: env.GOOGLE_CLIENT_ID || '',
-  googleClientSecret: env.GOOGLE_CLIENT_SECRET || '',
+  // Trimmed: a stray space or newline pasted into a dashboard breaks Google sign-in.
+  googleClientId: (env.GOOGLE_CLIENT_ID || '').trim(),
+  googleClientSecret: (env.GOOGLE_CLIENT_SECRET || '').trim(),
   ownerEmail: (env.OWNER_EMAIL || '').trim().toLowerCase(),
+  // Shown on the public home page, privacy policy and terms.
+  operatorName: (env.OPERATOR_NAME || '').trim(),
+  // Shown publicly, so it never falls back to the owner's sign-in address.
+  supportEmail: (env.SUPPORT_EMAIL || '').trim(),
   adminPassword: env.ADMIN_PASSWORD || '',
   sessionSecret: env.SESSION_SECRET || '',
   storageLimitGb: Number(env.STORAGE_LIMIT_GB || 500),

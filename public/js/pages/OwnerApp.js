@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { html, api, useStore, route, navigate, toast, toastError, fmtBytes, cls, STATUSES } from '../lib.js';
+import { html, api, useStore, route, navigate, toast, toastError, fmtBytes, cls, STATUSES, timeAgo, fullDate } from '../lib.js';
 import { Icon } from '../icons.js';
-import { openMenu, promptDialog, confirmDialog, Spinner, EmptyState } from '../components/ui.js';
+import { openMenu, promptDialog, confirmDialog, Spinner, EmptyState, Avatar, StatusPill, kindIcon } from '../components/ui.js';
 import { AssetGrid, sortItems, SORT_LABELS, useFileDrop } from '../components/Browser.js';
 import { ReviewPlayer } from '../components/Player.js';
 import { ComparePage } from '../components/Compare.js';
@@ -113,22 +113,138 @@ function Sidebar({ projectId, session }) {
 }
 const projectColor = (id) => ['#6c5cff', '#ff6b8b', '#2ec4b6', '#ff9f1c', '#3a86ff', '#8ac926', '#c77dff'][[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % 7];
 
+async function createProject() {
+  const name = await promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. Smith Wedding 2026', confirmLabel: 'Create project' });
+  if (!name) return;
+  try {
+    const { id } = await api('/api/projects', { method: 'POST', body: { name } });
+    await refreshOverview();
+    navigate(`/p/${id}`);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+};
+
+// ---------------- home: dashboard ----------------
 function Home() {
   const ov = useOverview();
+  const [d, setD] = useState(null);
+  const load = () => api('/api/dashboard').then(setD).catch((e) => e.status === 401 && location.reload());
   useEffect(() => {
-    if (ov?.projects.length) navigate(`/p/${ov.projects[0].id}`, { replace: true });
-  }, [ov]);
-  if (!ov || ov.projects.length) return html`<div class="page-center"><${Spinner} size=${28} /></div>`;
-  return html`<div class="page-center"><${EmptyState} icon="film" title="Welcome to Cutroom">
-    <p>Create a project, upload your cuts, and send clients a review link. They can comment on exact frames, draw on the picture and approve, without an account.</p>
-    <button class="btn btn-primary" onClick=${async () => {
-      const name = await promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. Smith Wedding 2026', confirmLabel: 'Create project' });
-      if (!name) return;
-      const { id } = await api('/api/projects', { method: 'POST', body: { name } });
-      await refreshOverview();
-      navigate(`/p/${id}`);
-    }}><${Icon} name="plus" size=${16} />New project</button>
-  </${EmptyState}></div>`;
+    load();
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 30000);
+    const off = onUploaded(() => load());
+    return () => {
+      clearInterval(t);
+      off?.();
+    };
+  }, []);
+
+  if (!ov || !d) return html`<div class="page-center"><${Spinner} size=${28} /></div>`;
+  if (!ov.projects.length) {
+    return html`<div class="page-center"><${EmptyState} icon="film" title="Welcome to Cutroom">
+      <p>Create a project, upload your cuts, and send clients a review link. They can comment on exact frames, draw on the picture and approve, without an account.</p>
+      <button class="btn btn-primary" onClick=${createProject}><${Icon} name="plus" size=${16} />New project</button>
+    </${EmptyState}></div>`;
+  }
+
+  const sc = d.statusCounts;
+  const tiles = [
+    { label: 'Unread feedback', value: d.unseen, icon: 'comment', hint: 'New comments and decisions from reviewers', accent: d.unseen > 0 },
+    { label: 'Changes requested', value: sc.changes || 0, icon: 'alert', color: '#ff5d5d' },
+    { label: 'Needs review', value: sc.needs_review || 0, icon: 'eye', color: '#4f8cff' },
+    { label: 'Approved', value: sc.approved || 0, icon: 'checkCircle', color: '#29c76f' },
+  ];
+  const first = (d.ownerName || '').split(' ')[0];
+  const projects = [...ov.projects].sort((a, b) => (b.unseen > 0) - (a.unseen > 0) || b.updatedAt - a.updatedAt);
+
+  return html`<div class="project dash">
+    <div class="topbar">
+      <div class="dash-title">
+        <h1>${greeting()}${first && first !== 'Owner' ? `, ${first}` : ''}</h1>
+        <p>${d.activeLinks ? `${d.activeLinks} active review link${d.activeLinks === 1 ? '' : 's'} · ${d.linkViews} view${d.linkViews === 1 ? '' : 's'}` : 'No active review links yet'}</p>
+      </div>
+      <div class="topbar-actions"><button class="btn btn-primary" onClick=${createProject}><${Icon} name="plus" size=${16} />New project</button></div>
+    </div>
+    <div class="content dash-body">
+      <section class="dash-stats">
+        ${tiles.map(
+          (t) => html`<div class=${cls('stat', t.accent && 'stat-hot')} style=${t.color ? `--c:${t.color}` : ''} title=${t.hint || ''}>
+            <div class="stat-icon"><${Icon} name=${t.icon} size=${18} /></div>
+            <div><div class="stat-value">${t.value}</div><div class="stat-label">${t.label}</div></div>
+          </div>`
+        )}
+      </section>
+
+      <div class="dash-cols">
+        <section class="dash-panel">
+          <div class="dash-head"><h2>Recent feedback</h2></div>
+          ${!d.comments.length &&
+          html`<div class="dash-empty"><${Icon} name="link" size=${20} /><p>No feedback yet. Open a project, choose <b>Share</b>, and send your client the link.</p></div>`}
+          <ul class="feed">
+            ${d.comments.map(
+              (c) => html`<li key=${c.id}>
+                <a class=${cls('feed-item', !c.seen && 'unread')} href=${assetHref(c.assetId, c.versionId)}>
+                  <${Avatar} name=${c.author} size=${30} />
+                  <div class="feed-main">
+                    <div class="feed-top">
+                      <b>${c.author}</b>
+                      ${c.kind === 'event'
+                        ? html`<span class=${cls('feed-event', /approved/.test(c.body) ? 'ok' : 'bad')}>${c.body}</span>`
+                        : html`<span class="feed-on">on</span>`}
+                      <span class="feed-asset">${c.assetName}</span><span class="feed-v">V${c.version}</span>
+                    </div>
+                    ${c.kind !== 'event' && html`<p class="feed-body">${c.body}</p>`}
+                    <div class="feed-meta">${c.projectName} · <span title=${fullDate(c.createdAt)}>${timeAgo(c.createdAt)}</span></div>
+                  </div>
+                  ${!c.seen && html`<span class="feed-dot" title="Unread"></span>`}
+                </a>
+              </li>`
+            )}
+          </ul>
+        </section>
+
+        <section class="dash-panel">
+          <div class="dash-head"><h2>Projects</h2><span class="muted-text">${projects.length}</span></div>
+          <ul class="proj-list">
+            ${projects.map(
+              (p) => html`<li key=${p.id}><a class="proj-row" href=${`/p/${p.id}`}>
+                <span class="proj-swatch" style=${`background:${projectColor(p.id)}`}></span>
+                <span class="proj-name">${p.name}</span>
+                ${p.unseen > 0 && html`<span class="count" title=${`${p.unseen} new from reviewers`}>${p.unseen}</span>`}
+                <span class="proj-meta">${p.assetCount} file${p.assetCount === 1 ? '' : 's'} · ${fmtBytes(p.size)} · ${timeAgo(p.updatedAt)}</span>
+              </a></li>`
+            )}
+          </ul>
+        </section>
+      </div>
+
+      ${d.uploads.length > 0 &&
+      html`<section class="dash-panel dash-uploads">
+        <div class="dash-head"><h2>Latest uploads</h2></div>
+        <div class="grid grid-s">
+          ${d.uploads.map(
+            (u) => html`<a key=${u.versionId} class="card" href=${assetHref(u.assetId, u.versionId)}>
+              <div class="thumb">
+                ${u.thumb ? html`<img src=${u.thumb} alt="" loading="lazy" />` : html`<span class="thumb-icon"><${Icon} name=${kindIcon(u.kind)} size=${30} /></span>`}
+                <span class="badge-version">V${u.version}</span>
+              </div>
+              <div class="card-info">
+                <div class="card-title"><span class="dash-ellipsis">${u.assetName}</span></div>
+                <div class="card-meta"><span class="dash-ellipsis">${u.projectName}</span><span>${timeAgo(u.createdAt)}</span></div>
+                ${u.status !== 'none' && html`<div class="card-status"><${StatusPill} status=${u.status} small /></div>`}
+              </div>
+            </a>`
+          )}
+        </div>
+      </section>`}
+    </div>
+  </div>`;
 }
 
 // ---------------- project browser ----------------

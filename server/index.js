@@ -18,6 +18,9 @@ const { review } = await import('./routes/review.js');
 const { uploads, cleanupStaleUploads } = await import('./routes/uploads.js');
 const { media } = await import('./routes/media.js');
 const { HttpError } = await import('./util.js');
+const { ownerFromReq } = await import('./auth.js');
+const { homePage, privacyPage, termsPage, pageCsp } = await import('./pages.js');
+const { authErrorMessage } = await import('./routes/authRoutes.js');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pub = path.join(root, 'public');
@@ -53,11 +56,41 @@ const csp = [
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'same-origin');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.set('Cross-Origin-Opener-Policy', 'same-origin');
+  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if (config.secureCookies) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
   next();
 });
 
+// Reviewers only ever send small JSON (names, comments, drawings). The owner's upload
+// "finish" call carries a thumbnail and filmstrip, up to about 5.4 MB.
+app.use('/api/r', express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '6mb' }));
 app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+// ---- public pages ----
+const sendPage = (res, html) => {
+  res.set('Content-Security-Policy', pageCsp);
+  res.set('Cache-Control', 'no-cache');
+  res.type('html').send(html);
+};
+app.get('/privacy', (req, res) => sendPage(res, privacyPage()));
+app.get('/terms', (req, res) => sendPage(res, termsPage()));
+app.get('/robots.txt', (req, res) =>
+  res.type('text/plain').send(`User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /css/site.css\nAllow: /favicon.svg\nDisallow: /\nSitemap: ${config.publicUrl}/sitemap.xml\n`)
+);
+app.get('/sitemap.xml', (req, res) =>
+  res.type('application/xml').send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/privacy', '/terms'].map((p) => `<url><loc>${config.publicUrl}${p}</loc></url>`).join('')}</urlset>\n`
+  )
+);
+// The home page: signed-out visitors get the public page; the owner gets the app.
+app.get('/', (req, res, next) => {
+  if (config.storage !== 'drive' || ownerFromReq(req)) return next();
+  sendPage(res, homePage({ authError: authErrorMessage(req.query.authError) }));
+});
 app.use(authRoutes);
 app.use('/api/uploads', uploads);
 app.use('/api/r/:token', review);
@@ -79,9 +112,13 @@ app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   const status = err instanceof HttpError ? err.status : err.status || err.statusCode || 500;
-  if (status >= 500) console.error(`[${req.method} ${req.path}]`, err);
+  // Review-link tokens are passwords in all but name: keep them out of the logs.
+  if (status >= 500) console.error(`[${req.method} ${req.path.replace(/^(\/api)?\/r\/[^/]+/, '$1/r/[link]')}]`, err);
   if (res.headersSent) return res.destroy();
-  res.status(status).json({ error: status >= 500 && !(err instanceof HttpError) ? 'Something went wrong on the server' : err.message, ...(err.extra || {}) });
+  // Reviewers and anonymous visitors never see internal error details.
+  const isOwner = !!ownerFromReq(req);
+  const hide = status >= 500 && (!(err instanceof HttpError) || !isOwner);
+  res.status(status).json({ error: hide ? 'Something went wrong on the server. Please try again.' : err.message, ...(err.extra || {}) });
 });
 
 if (config.storage === 'local' && !config.adminPassword) {
