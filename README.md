@@ -4,10 +4,11 @@ Video review and approval that keeps your files in **your own Google Drive**. It
 
 - **Upload** videos, images, audio and PDFs by dragging them in. Large files upload in 8 MB pieces, retry by themselves if the connection drops, and go straight from the browser to Google Drive.
 - **Version stacks.** Drag one file onto another to stack it as a new version (V1, V2, V3…), or drop a new file on a card. You can reorder, unstack and compare versions side by side.
-- **Client review links.** Clients need no account. They open a link, enter their name, and leave comments pinned to the exact frame, with drawings (pen, arrow, box, circle). They can reply, approve, or request changes. Each link can have a password, an expiry date, and separate on/off switches for downloads, comments, approvals and showing older versions.
+- **Client review links.** Clients need no account. They open a link, enter their name, and leave comments pinned to the exact frame, with drawings (pen, arrow, box, circle). They can also drag a box or drop a numbered pin on the part of the picture they mean and type the note right there, much like sticky notes in Miro. They can reply, approve, or request changes. Each link can have a password, an expiry date, and separate on/off switches for downloads, comments, approvals and showing older versions.
 - **Frame-accurate player.** It shows SMPTE timecode, detects the frame rate, and supports stepping frame by frame, timeline markers, ranged comments and keyboard shortcuts (J/K/L, arrow keys, C to comment).
 - **Your side.** You get "N new" badges for unread feedback, statuses (In progress, Needs review, Changes requested, Approved), and can mark comments done. Comments export to CSV, plain text, or a marker EDL for DaVinci Resolve.
 - **A 500 GB allowance** that you can change in Settings. Uploads that would go over it are refused.
+- **Cleans up after itself, but asks first.** A project nobody has touched for 90 days (you can choose 30 to 365) gets a reminder banner. It is only removed after you have seen that reminder for 14 days, and it then goes to **Recently deleted** for another 30 days, from where one click brings it back, comments and links included.
 
 Cutroom has one owner (you). Clients only ever see what is inside the link you send them.
 
@@ -87,6 +88,7 @@ Clients need to reach Cutroom over the internet with `https://`. Pick one:
 | Send to a client | **Share** on a file, folder or project → **Create review link** |
 | See all links | **Links** at the top of a project: copy, edit, disable, view counts |
 | Comment on a frame | Pause, press **C**, type, press **Enter**. The pen icon draws on the frame |
+| Comment on one spot | Press **A** (or the square icon in the comment box), then drag a box or click to drop a pin. A comment box opens next to it: type and press **Enter**. Each spot gets a number that matches the chip in the comment list; click a number to open its comment |
 | Comment on a range | In the comment box, click the range button (next to the timecode) at the in-point, then move the playhead to the out-point |
 | Export notes | Comments panel → **All comments ▾** → CSV, text, or Resolve markers (EDL) |
 
@@ -100,7 +102,8 @@ Browsers can play **H.264 / H.265 MP4 or MOV**, WebM, and most images and audio.
 
 - **Database.** Comments, versions, links and thumbnails live in `data/cutroom.db` (or `/data` in Docker). Your videos are in Drive. Back up the database now and then: stop Cutroom and copy the `data` folder.
 - **Changing files in Drive.** Cutroom finds files by their Drive ID, so renaming or moving them in Drive is fine. Deleting them in Drive breaks playback in Cutroom.
-- **Deleting in Cutroom** moves the file to your **Drive trash**, so you can still restore it for 30 days.
+- **Deleting in Cutroom.** Deleting a file moves it to your **Drive trash**, where you can still restore it for 30 days. Deleting a project moves it to **Recently deleted** (in the sidebar) for 30 days. Its folder goes to the Drive trash too, it stops counting towards your allowance, and its review links stop working until you restore it. **Delete forever** removes it at once.
+- **Unused projects.** Settings → **Unused projects** sets how long a project can sit untouched before Cutroom offers to remove it, or switches this off. Uploads, comments (yours or a client's), status changes, new links and a client opening a link all count as activity. When a project is due, a banner lists it with **Keep** (restart the clock), **Never delete** and **Delete now**. Nothing is removed until that banner has been on your screen for 14 days, so being away doesn't cost you anything. You can also pick **Never auto-delete** in a project's menu.
 - **Revoking access.** You can remove Cutroom's access at https://myaccount.google.com/permissions. **Settings → Reconnect Google Drive** signs you in again.
 - **Security.** Review links are long random addresses; add a password and expiry for anything sensitive. You can switch a link off at any time.
 - **Not included:** team members/multiple owners, email notifications (new feedback shows as badges; an open file checks for new comments every 15 seconds, project pages every 30), and server-side transcoding.
@@ -128,7 +131,7 @@ npm test
 
 Runs the app in headless Chromium twice:
 
-- **Against a stand-in for Google's sign-in and Drive APIs.** It checks sign-in, chunked uploads straight to Drive, the relay fallback, streaming with seeking, comments and drawings, password-protected review links, stacking, the storage cap, exports, deletion to trash, and that a different Google account is refused.
+- **Against a stand-in for Google's sign-in and Drive APIs.** It checks sign-in, chunked uploads straight to Drive, the relay fallback, streaming with seeking, comments, drawings and comments on a marked spot or box, password-protected review links, stacking, the storage cap, exports, deletion to trash, the unused-project reminder, auto-delete, Recently deleted and restore, and that a different Google account is refused.
 - **In local-disk mode.**
 
 It needs Playwright with Chromium and `ffmpeg` (used to make the test clips).

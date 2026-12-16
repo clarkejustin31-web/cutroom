@@ -8,7 +8,7 @@ const SORTS = { time: 'Timecode', newest: 'Newest first', oldest: 'Oldest first'
 const FILTERS = { all: 'All comments', open: 'Open', done: 'Completed' };
 
 export function CommentsPanel(p) {
-  const { adapter, version, comments, reload, timed, fps, tcMode, selectedId, onSelect } = p;
+  const { adapter, version, comments, reload, timed, fps, tcMode, selectedId, onSelect, areaNums = {}, hoverId, setHoverId } = p;
   const [sort, setSort] = useState(() => localStorage.getItem('cutroom_sort') || 'time');
   const [filter, setFilter] = useState('all');
   const listRef = useRef();
@@ -59,19 +59,21 @@ export function CommentsPanel(p) {
       html`<div class="cp-empty">
         <${Icon} name="comment" size=${28} />
         <p>${filter === 'all' ? (adapter.canComment ? 'No comments yet. Pause on a frame and leave the first note.' : 'No comments yet.') : 'Nothing here.'}</p>
+        ${filter === 'all' && adapter.canComment && p.canDraw && html`<p class="small">Press <kbd>A</kbd> to mark a spot on the frame and comment right there.</p>`}
       </div>`}
       ${shown.map((c) =>
         c.kind === 'event'
           ? html`<div class="c-event" key=${c.id}><${Icon} name=${c.body.startsWith('approved') ? 'checkCircle' : 'alert'} size=${15} /><span><b>${c.authorName}</b> ${c.body}</span><span class="muted-text">${timeAgo(c.createdAt)}</span></div>`
           : html`<${CommentItem} key=${c.id} c=${c} replies=${replies(c.id)} ...${{ adapter, version, reload, fps, tcMode, timed }}
-              selected=${c.id === selectedId} onSelect=${() => onSelect(c)} />`
+              selected=${c.id === selectedId} onSelect=${() => onSelect(c)} areaNum=${areaNums[c.id]}
+              hovered=${c.id === hoverId} onHover=${c.area && setHoverId ? (on) => setHoverId(on ? c.id : null) : null} />`
       )}
     </div>
     ${adapter.canComment ? html`<${Composer} ...${p} />` : html`<div class="cp-readonly">Commenting is turned off for this link.</div>`}
   </aside>`;
 }
 
-function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed, selected, onSelect }) {
+function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed, selected, onSelect, areaNum, hovered, onHover }) {
   const [editing, setEditing] = useState(false);
   const [replying, setReplying] = useState(false);
   const isOwnerApp = adapter.role === 'owner';
@@ -106,7 +108,9 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
     }
   };
 
-  return html`<div id=${'c-' + c.id} class=${cls('comment', selected && 'selected', c.completed && 'completed')} onClick=${(e) => !e.target.closest('button,textarea,a') && onSelect()}>
+  return html`<div id=${'c-' + c.id} class=${cls('comment', selected && 'selected', hovered && 'hovered', c.completed && 'completed')}
+    onClick=${(e) => !e.target.closest('button,textarea,a') && onSelect()}
+    onMouseEnter=${onHover && (() => onHover(true))} onMouseLeave=${onHover && (() => onHover(false))}>
     <div class="c-head">
       <${Avatar} name=${c.authorName} owner=${c.isOwner} />
       <div class="c-who">
@@ -118,6 +122,7 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
     </div>
     <div class="c-body">
       ${timed && c.timeIn !== null && html`<button class="tc-chip" onClick=${onSelect}>${fmtTC(c.timeIn, fps, tcMode)}${c.timeOut ? html` → ${fmtTC(c.timeOut, fps, tcMode)}` : ''}</button>`}
+      ${c.area && areaNum && html`<button class="area-chip" onClick=${onSelect} title=${c.area.w && c.area.h ? 'Points at an area of the frame' : 'Points at a spot on the frame'}><${Icon} name=${c.area.w && c.area.h ? 'select' : 'pin'} size=${12} />${areaNum}</button>`}
       ${c.annotation && html`<span class="anno-chip" title="Has a drawing"><${Icon} name="brush" size=${13} /></span>`}
       ${editing
         ? html`<${InlineEditor} initial=${c.body} onCancel=${() => setEditing(false)} onSave=${async (body) => {
@@ -191,7 +196,7 @@ const TOOLS = [
   ['pen', 'brush', 'Freehand'],
 ];
 
-function Composer({ adapter, version, reload, timed, clock, fps, tcMode, pause, draw, setDraw, startDrawing, rangeIn, setRangeIn, canDraw }) {
+function Composer({ adapter, version, reload, timed, clock, fps, tcMode, pause, draw, setDraw, startDrawing, rangeIn, setRangeIn, canDraw, areaOn, toggleArea }) {
   const t = useStore(clock);
   const [text, setText] = useState('');
   const [useTime, setUseTime] = useState(true);
@@ -255,11 +260,15 @@ function Composer({ adapter, version, reload, timed, clock, fps, tcMode, pause, 
             <${Icon} name="clock" size=${14} />${timeLabel || 'No timecode'}
           </button>
           ${useTime && html`<button class=${cls('tool', rangeIn !== null && 'on')} title=${rangeIn !== null ? 'Clear range' : 'Mark an in-point, then move the playhead to set a range'} onClick=${() => setRangeIn(rangeIn !== null ? null : clock.get())}><${Icon} name="range" size=${16} /></button>`}`}
+          ${canDraw && toggleArea && html`<button class=${cls('tool', 'area-tool', areaOn && 'on')} title="Comment on a spot or area of the frame (A)" onClick=${toggleArea}><${Icon} name="select" size=${16} /></button>`}
           ${canDraw && html`<button class=${cls('tool', draw.on && 'on')} title="Draw on the frame" onClick=${() => (draw.on ? setDraw((d) => ({ ...d, on: false, shapes: [] })) : startDrawing())}><${Icon} name="brush" size=${16} /></button>`}
         </div>
         <button class="btn btn-sm btn-primary send" disabled=${busy || (!text.trim() && !draw.shapes.length)} onClick=${submit}>${busy ? '…' : html`<${Icon} name="send" size=${15} />`}</button>
       </div>
     </div>
-    <div class="composer-hint">Enter to send · Shift+Enter for a new line · ← → step frames</div>
+    <div class="composer-hint">
+      <div>Enter to send · Shift+Enter for a new line</div>
+      ${(canDraw || timed) && html`<div>${[canDraw && 'A to mark an area on the frame', timed && '← → step frames'].filter(Boolean).join(' · ')}</div>`}
+    </div>
   </div>`;
 }

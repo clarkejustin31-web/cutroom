@@ -10,7 +10,11 @@ export const media = express.Router();
 media.get('/media/:vid', async (req, res) => {
   const ok = checkSignedUrl('media', req.params.vid, req.query);
   if (!ok) throw httpError(403, 'This link has expired. Reload the page.');
-  const v = q.get('SELECT id, storage_file_id, file_name, mime FROM versions WHERE id = ?', req.params.vid);
+  const v = q.get(
+    `SELECT v.id, v.storage_file_id, v.file_name, v.mime FROM versions v JOIN assets a ON a.id = v.asset_id
+     JOIN projects p ON p.id = a.project_id WHERE v.id = ? AND p.deleted_at IS NULL`,
+    req.params.vid
+  );
   if (!v) throw httpError(404, 'File not found');
 
   const ac = new AbortController();

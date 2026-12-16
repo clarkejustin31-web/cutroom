@@ -99,6 +99,7 @@ try {
       GOOGLE_TOKEN_URL: `http://localhost:${G}/token`,
       GOOGLE_AUTH_URL: `http://localhost:${G}/o/oauth2/v2/auth`,
       GOOGLE_USERINFO_URL: `http://localhost:${G}/userinfo`,
+      HOUSEKEEPING_INTERVAL_MS: '600',
     },
     APP
   );
@@ -180,6 +181,78 @@ try {
     assert.equal(await page.locator('.comment .tc-chip').first().textContent(), '00:00:04:12');
   });
 
+  const currentVersion = async () => {
+    const vs = (await call(`/api/assets/${page.url().split('/a/')[1].split('?')[0]}`)).body.versions;
+    return vs[vs.length - 1].id;
+  };
+  await step('owner drags a box on the frame and comments right next to it', async () => {
+    await page.click('button.area-tool');
+    await page.waitForSelector('.area-hint');
+    const b = await page.locator('.area-picker').boundingBox();
+    await page.mouse.move(b.x + b.width * 0.55, b.y + b.height * 0.15);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.85, b.y + b.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForSelector('.area-pop textarea:focus');
+    assert.equal(await page.locator('.area-hint').count(), 0);
+    assert.match(await page.locator('.area-pop-head').textContent(), /Comment on this area.*00:00:04:12/);
+    await page.keyboard.type('Logo is cut off here');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.comment.selected:has-text("Logo is cut off here") .area-chip');
+    assert.equal(await page.locator('.area-pop').count(), 0, 'the comment box closes after posting');
+    assert.equal(await page.locator('.area-box.selected .area-num').textContent(), '1');
+    const vid = await currentVersion();
+    const saved = (await call(`/api/versions/${vid}/comments`)).body.comments.find((c) => c.body === 'Logo is cut off here');
+    assert.ok(Math.abs(saved.area.x - 0.55) < 0.02 && Math.abs(saved.area.y - 0.15) < 0.02, JSON.stringify(saved.area));
+    assert.ok(Math.abs(saved.area.w - 0.3) < 0.02 && Math.abs(saved.area.h - 0.35) < 0.02, JSON.stringify(saved.area));
+    assert.equal(saved.timeIn, 4.5);
+  });
+
+  await step('a click drops a numbered pin instead; Esc cancels marking', async () => {
+    await page.keyboard.press('a');
+    await page.waitForSelector('.area-picker');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.area-picker', { state: 'detached' });
+    await page.keyboard.press('a');
+    const b = await page.locator('.area-picker').boundingBox();
+    await page.mouse.click(b.x + b.width * 0.25, b.y + b.height * 0.7);
+    await page.waitForSelector('.area-pop textarea:focus');
+    assert.match(await page.locator('.area-pop-head').textContent(), /Comment on this spot/);
+    await page.keyboard.type('Too dark in this corner');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.comment:has-text("Too dark in this corner") .area-chip:has-text("2")');
+    assert.equal(await page.locator('.area-layer .area-mark.pin').count(), 1);
+    assert.equal(await page.locator('.area-layer .area-box').count(), 1, 'the box from the same frame stays visible');
+    const pin = await page.locator('.area-mark.pin').boundingBox();
+    // The tip of the pin sits on the clicked spot.
+    assert.ok(Math.abs(pin.x + pin.width / 2 - (b.x + b.width * 0.25)) < 2 && Math.abs(pin.y + pin.height - (b.y + b.height * 0.7)) < 2);
+    await page.hover('.area-mark.pin');
+    await page.waitForSelector('.area-mark.pin .area-tip:visible');
+    await page.screenshot({ path: path.join(SHOTS, 'area-comments.png') });
+  });
+
+  await step('markers appear only on their own frame, and clicking one opens its comment', async () => {
+    await page.click('.player-top h1');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Home');
+    await page.waitForFunction(() => document.querySelector('video').currentTime === 0);
+    assert.equal(await page.locator('.area-layer').count(), 0, 'no markers at 0s');
+    await page.click('.comment:has-text("Trim the pause here") .tc-chip');
+    await page.waitForSelector('.area-layer .area-box');
+    await page.click('.area-box .area-mark');
+    await page.waitForSelector('.comment.selected:has-text("Logo is cut off here")');
+    await page.hover('.comment:has-text("Too dark in this corner")');
+    await page.waitForSelector('.area-mark.pin.hover');
+    const vid = await currentVersion();
+    const empty = await call(`/api/versions/${vid}/comments`, { method: 'POST', body: { body: ' ', area: { x: 0.5, y: 0.5, w: 0, h: 0 } } });
+    assert.equal(empty.status, 400);
+    const big = await call(`/api/versions/${vid}/comments`, { method: 'POST', body: { body: 'clamped', area: { x: 0.9, y: -1, w: 5, h: 0.2 } } });
+    assert.equal(big.status, 200);
+    const c = (await call(`/api/versions/${vid}/comments`)).body.comments.find((x) => x.id === big.body.id);
+    assert.deepEqual(c.area, { x: 0.9, y: 0, w: 0.1, h: 0.2 });
+    await call(`/api/comments/${big.body.id}`, { method: 'DELETE' });
+  });
+
   let shareUrl;
   await step('creates a password-protected review link that hides old versions', async () => {
     const assetId = page.url().split('/a/')[1].split('?')[0];
@@ -199,7 +272,7 @@ try {
     await rv.fill('.gate input', 'letmein');
     await rv.click('.gate button');
     await rv.waitForFunction(() => document.querySelector('video')?.readyState >= 2, null, { timeout: 20000 });
-    assert.equal(await rv.locator('.comment').count(), 1);
+    assert.equal(await rv.locator('.comment').count(), 3);
     await rv.fill('.composer textarea', 'Can the logo be bigger?');
     await rv.keyboard.press('Enter');
     await rv.fill('.modal input >> nth=0', 'Dana from Acme');
@@ -208,6 +281,18 @@ try {
     await rv.click('button:has-text("Request changes")');
     await rv.waitForSelector('.c-event:has-text("requested changes")');
     await rv.screenshot({ path: path.join(SHOTS, 'drive-reviewer.png') });
+  });
+
+  await step('the client sees the owner\'s markers and can drop a pin too', async () => {
+    await rv.click('.comment:has-text("Logo is cut off here") .area-chip');
+    await rv.waitForSelector('.area-box.selected');
+    await rv.click('button.area-tool');
+    const b = await rv.locator('.area-picker').boundingBox();
+    await rv.mouse.click(b.x + b.width * 0.4, b.y + b.height * 0.4);
+    await rv.keyboard.type('Swap this shot');
+    await rv.click('.area-pop button:has-text("Post")');
+    await rv.waitForSelector('.comment:has-text("Swap this shot") .area-chip');
+    assert.equal(await rv.locator('.area-layer .area-mark.pin').count(), 2);
   });
 
   await step('a reviewer cannot see or touch anything outside their link', async () => {
@@ -221,7 +306,7 @@ try {
   await step('new client feedback shows up for the owner; stacking a new version hides V1 from the client', async () => {
     await page.goto(`${A}/p/${projectId}`);
     await page.waitForSelector('.badge-new');
-    assert.match(await page.locator('.asset-card:has-text("Interview_v1") .badge-new').textContent(), /2 new/);
+    assert.match(await page.locator('.asset-card:has-text("Interview_v1") .badge-new').textContent(), /3 new/);
     assert.match(await page.locator('.asset-card:has-text("Interview_v1") .card-status').textContent(), /Changes requested/);
     await uploadViaUI(page, [clipB]);
     await page.waitForSelector('.asset-card:has-text("Interview_v2")', { timeout: 60000 });
@@ -252,6 +337,10 @@ try {
     const csv = await page.evaluate(async (u) => (await fetch(u)).text(), `/api/versions/${v1}/export?format=csv`);
     assert.match(csv, /Trim the pause here/);
     assert.match(csv, /Dana from Acme/);
+    assert.match(csv, /"Box 30% × 35% at 55% from left, 15% from top"/);
+    assert.match(csv, /"Pin at 25% from left, 70% from top"/);
+    const txt = await page.evaluate(async (u) => (await fetch(u)).text(), `/api/versions/${v1}/export?format=txt`);
+    assert.match(txt, /Logo is cut off here\n\s+Box/);
     const edl = await page.evaluate(async (u) => (await fetch(u)).text(), `/api/versions/${v1}/export?format=edl&start=01:00:00:00`);
     assert.match(edl, /01:00:04:12 01:00:04:13/);
     assert.match(edl, /\|M:Owner|\|M:Test Owner/);
@@ -262,6 +351,111 @@ try {
     await call(`/api/assets/${big.id}`, { method: 'DELETE' });
     await sleep(300);
     assert.equal([...fake.files.values()].find((f) => f.name === 'Big_Cut.mp4').trashed, true);
+  });
+
+  // ----- unused projects: reminder, auto-delete, Recently deleted -----
+  const { DatabaseSync } = await import('node:sqlite');
+  const dbx = new DatabaseSync(path.join(TMP, `data-${APP}`, 'cutroom.db'));
+  dbx.exec('PRAGMA busy_timeout=5000');
+  const DAY = 864e5;
+  const sql = (q, ...p) => dbx.prepare(q).run(...p);
+  const row = (q, ...p) => dbx.prepare(q).get(...p);
+  const proj = (id) => row('SELECT * FROM projects WHERE id = ?', id);
+  const waitFor = async (fn, what, ms = 10000) => {
+    const t0 = Date.now();
+    while (!(await fn())) {
+      if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+      await sleep(150);
+    }
+  };
+  const linkStatus = (token) => page.evaluate(async (u) => (await fetch(u)).status, `/api/r/${token}`);
+  let oldId, oldFolder, oldToken;
+
+  await step('reminds you before auto-deleting an unused project, and Keep restarts the clock', async () => {
+    oldId = (await call('/api/projects', { method: 'POST', body: { name: 'Old Job' } })).body.id;
+    await page.goto(`${A}/p/${oldId}`);
+    await page.waitForSelector('text=Drop videos here');
+    await uploadViaUI(page, [clipB]);
+    await page.waitForSelector('.asset-card:has-text("Interview_v2")', { timeout: 60000 });
+    oldFolder = proj(oldId).storage_folder_id;
+    oldToken = (await call('/api/shares', { method: 'POST', body: { projectId: oldId, scope: 'project', name: 'Client' } })).body.share.url.split('/r/')[1];
+    sql('UPDATE projects SET active_at = ? WHERE id = ?', Date.now() - 100 * DAY, oldId);
+    await page.reload();
+    await page.waitForSelector('.cleanup-banner .cleanup-row:has-text("Old Job")');
+    assert.match(await page.locator('.cleanup-row').textContent(), /Not used for 100 days/);
+    await page.waitForSelector('.side-item:has-text("Old Job") .side-clock');
+    await waitFor(() => proj(oldId).warned_at, 'the reminder to be marked as seen');
+    await page.screenshot({ path: path.join(SHOTS, 'cleanup-banner.png') });
+    await page.click('.cleanup-row:has-text("Old Job") button:has-text("Keep")');
+    await page.waitForSelector('.cleanup-banner', { state: 'detached' });
+    assert.ok(proj(oldId).active_at > Date.now() - 60000);
+    assert.equal(proj(oldId).warned_at, null);
+  });
+
+  await step('auto-deletes only after the reminder has been on screen for 14 days', async () => {
+    const usedBefore = (await call('/api/overview')).body.storage.used;
+    // Unused for 100 days but the reminder was never shown: kept.
+    sql('UPDATE projects SET active_at = ?, warned_at = NULL WHERE id = ?', Date.now() - 100 * DAY, oldId);
+    await sleep(1500);
+    assert.equal(proj(oldId).deleted_at, null);
+    // Reminder seen only yesterday: kept.
+    sql('UPDATE projects SET warned_at = ? WHERE id = ?', Date.now() - DAY, oldId);
+    await sleep(1500);
+    assert.equal(proj(oldId).deleted_at, null);
+    // Reminder seen 15 days ago: deleted.
+    sql('UPDATE projects SET warned_at = ? WHERE id = ?', Date.now() - 15 * DAY, oldId);
+    await waitFor(() => proj(oldId).deleted_at, 'the project to be auto-deleted');
+    assert.equal(proj(oldId).deleted_by, 'auto');
+    await waitFor(() => fake.files.get(oldFolder).trashed, 'the Drive folder to be trashed');
+    const video = [...fake.files.values()].find((f) => f.parents?.includes(oldFolder));
+    assert.equal(video.trashed, true, 'files inside go to the Drive trash with the folder');
+    assert.equal(await linkStatus(oldToken), 404, "a deleted project's review links stop working");
+    assert.equal((await call('/api/overview')).body.storage.used, usedBefore - video.data.length, 'deleted projects free their share of the allowance');
+  });
+
+  await step('Recently deleted restores the files, comments and review links', async () => {
+    await page.goto(`${A}/trash`);
+    await page.waitForSelector('.trash-row:has-text("Old Job")');
+    assert.match(await page.locator('.trash-row:has-text("Old Job")').textContent(), /Deleted automatically.*30 days left/s);
+    await page.screenshot({ path: path.join(SHOTS, 'recently-deleted.png') });
+    await page.click('.trash-row:has-text("Old Job") button:has-text("Restore")');
+    await page.waitForSelector('.trash-row', { state: 'detached' });
+    assert.equal(proj(oldId).deleted_at, null);
+    assert.equal(fake.files.get(oldFolder).trashed, false);
+    assert.ok([...fake.files.values()].filter((f) => f.parents?.includes(oldFolder)).every((f) => !f.trashed));
+    assert.equal(await linkStatus(oldToken), 200);
+    await page.waitForSelector('.side-item:has-text("Old Job")');
+    assert.ok(proj(oldId).active_at > Date.now() - 60000, 'restoring restarts the clock');
+  });
+
+  await step('"Never auto-delete" protects a project', async () => {
+    await page.goto(`${A}/p/${oldId}`);
+    await page.click('.crumb.current button[aria-label="Project options"]');
+    await page.click('.menu >> text=Never auto-delete');
+    await waitFor(() => proj(oldId).keep_forever === 1, 'the project to be protected');
+    sql('UPDATE projects SET active_at = ?, warned_at = ? WHERE id = ?', Date.now() - 400 * DAY, Date.now() - 60 * DAY, oldId);
+    await sleep(1500);
+    assert.equal(proj(oldId).deleted_at, null);
+    assert.equal((await call('/api/overview')).body.projects.find((p) => p.id === oldId).cleanup.state, 'kept');
+  });
+
+  await step('deleting a project yourself can be undone; Delete forever and the 30-day limit remove the files', async () => {
+    await page.goto(`${A}/p/${oldId}`);
+    await page.click('.crumb.current button[aria-label="Project options"]');
+    await page.click('.menu >> text=Delete project');
+    await page.click('.modal button:has-text("Delete project")');
+    await waitFor(() => proj(oldId).deleted_at, 'the project to move to Recently deleted');
+    assert.equal(proj(oldId).deleted_by, 'owner');
+    await page.goto(`${A}/trash`);
+    await page.click('.trash-row:has-text("Old Job") button:has-text("Delete forever")');
+    await page.click('.modal button:has-text("Delete forever")');
+    await waitFor(() => !proj(oldId), 'the project to be deleted forever');
+    assert.ok(!fake.files.has(oldFolder), 'the Drive folder is permanently deleted');
+    // Anything left in Recently deleted for over 30 days is removed for good.
+    const scrapId = (await call('/api/projects', { method: 'POST', body: { name: 'Scrap' } })).body.id;
+    await call(`/api/projects/${scrapId}`, { method: 'DELETE' });
+    sql('UPDATE projects SET deleted_at = ? WHERE id = ?', Date.now() - 31 * DAY, scrapId);
+    await waitFor(() => !proj(scrapId), 'the 30-day limit');
   });
 
   await step('refuses a Google account that is not the owner', async () => {

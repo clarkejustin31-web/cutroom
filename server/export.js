@@ -18,6 +18,15 @@ function parseTc(str, fps) {
   const base = Math.round(fps || 24);
   return ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * base + Number(m[4]);
 }
+const pct = (n) => `${Math.round(n * 100)}%`;
+// Where on the frame a comment points, for people reading an export.
+function areaText(json) {
+  if (!json) return '';
+  const a = JSON.parse(json);
+  return a.w && a.h
+    ? `Box ${pct(a.w)} × ${pct(a.h)} at ${pct(a.x)} from left, ${pct(a.y)} from top`
+    : `Pin at ${pct(a.x)} from left, ${pct(a.y)} from top`;
+}
 const csvCell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
 
 export function exportComments(version, asset, format, start) {
@@ -51,12 +60,13 @@ export function exportComments(version, asset, format, start) {
     top.forEach((c, i) => {
       const when = c.time_in !== null ? `[${tc(c.time_in, fps)}${c.time_out ? ` - ${tc(c.time_out, fps)}` : ''}] ` : '';
       out.push(`${i + 1}. ${when}${c.author_name}${c.completed ? ' (done)' : ''}: ${c.body}`);
+      if (c.area) out.push(`     ${areaText(c.area)}`);
       for (const r of replies(c.id)) out.push(`     ↳ ${r.author_name}: ${r.body}`);
     });
     return { filename: `${name} comments.txt`, type: 'text/plain; charset=utf-8', body: out.join('\n') };
   }
 
-  const header = ['#', 'Timecode In', 'Timecode Out', 'Author', 'Comment', 'Status', 'Has drawing', 'Replies', 'Created'];
+  const header = ['#', 'Timecode In', 'Timecode Out', 'Author', 'Comment', 'Status', 'Has drawing', 'Marked area', 'Replies', 'Created'];
   const lines = [header.map(csvCell).join(',')];
   top.forEach((c, i) => {
     lines.push(
@@ -68,6 +78,7 @@ export function exportComments(version, asset, format, start) {
         c.body,
         c.completed ? 'Done' : 'Open',
         c.annotation ? 'Yes' : '',
+        areaText(c.area),
         replies(c.id).map((r) => `${r.author_name}: ${r.body}`).join(' | '),
         new Date(c.created_at).toISOString(),
       ].map(csvCell).join(',')

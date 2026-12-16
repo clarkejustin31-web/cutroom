@@ -87,6 +87,12 @@ export function createLocalStorage() {
       await fsp.rm(filePath(fileId), { force: true });
     },
     async removeFolder() {},
+    // Local mode keeps files where they are until a project is permanently deleted.
+    async trashFolder() {},
+    async untrashFolder() {},
+    async destroy(fileId) {
+      await fsp.rm(filePath(fileId), { force: true });
+    },
     async renameFolder() {},
     async accountInfo() {
       try {

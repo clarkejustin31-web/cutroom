@@ -6,13 +6,13 @@ import { shareUnlocked, unlockShare, verifyPassword, rateLimit } from '../auth.j
 import { httpError, newId, cleanName } from '../util.js';
 import {
   getProject, getFolder, getAsset, getVersion, getComment, folderChain, listAssets, listFolders,
-  versionList, commentList, cleanCommentInput, latestVersionId, assetCardById, touchAsset,
+  versionList, commentList, cleanCommentInput, latestVersionId, assetCardById, touchAsset, touchProject,
 } from '../model.js';
 
 export const review = express.Router({ mergeParams: true });
 
 function loadShare(req, res, next) {
-  const s = q.get('SELECT * FROM shares WHERE token = ?', req.params.token);
+  const s = q.get('SELECT s.* FROM shares s JOIN projects p ON p.id = s.project_id WHERE s.token = ? AND p.deleted_at IS NULL', req.params.token);
   if (!s || s.disabled) return next(httpError(404, 'This review link is no longer available.'));
   if (s.expires_at && s.expires_at < Date.now()) return next(httpError(410, 'This review link has expired.'));
   req.share = s;
@@ -87,7 +87,10 @@ review.use(loadShare);
 
 review.get('/', (req, res) => {
   const unlocked = shareUnlocked(req, req.share);
-  if (unlocked) q.run('UPDATE shares SET views = views + 1, last_viewed_at = ? WHERE id = ?', Date.now(), req.share.id);
+  if (unlocked) {
+    q.run('UPDATE shares SET views = views + 1, last_viewed_at = ? WHERE id = ?', Date.now(), req.share.id);
+    touchProject(req.share.project_id); // a client still watching means the project is still in use
+  }
   res.json({ share: shareInfo(req.share, unlocked) });
 });
 
@@ -156,9 +159,9 @@ review.post('/versions/:vid/comments', (req, res) => {
   const t = Date.now();
   const id = newId();
   q.run(
-    `INSERT INTO comments(id, version_id, parent_id, kind, author_name, author_email, author_key, is_owner, share_id, body, time_in, time_out, annotation, created_at, updated_at)
-     VALUES(?, ?, ?, 'comment', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-    id, v.id, parentId, who.name, who.email, who.key, s.id, c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, t, t
+    `INSERT INTO comments(id, version_id, parent_id, kind, author_name, author_email, author_key, is_owner, share_id, body, time_in, time_out, annotation, area, created_at, updated_at)
+     VALUES(?, ?, ?, 'comment', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, v.id, parentId, who.name, who.email, who.key, s.id, c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, c.area ? JSON.stringify(c.area) : null, t, t
   );
   touchAsset(v.asset_id);
   res.json({ id });

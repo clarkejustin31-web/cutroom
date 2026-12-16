@@ -54,9 +54,10 @@ export function OwnerApp({ session }) {
     page = html`<${ComparePage} adapter=${ownerAdapter(session)} assetId=${m[1]} a=${r.query.get('a')} b=${r.query.get('b')} />`;
   } else {
     m = r.path.match(/^\/p\/([\w-]+)$/);
+    const trash = r.path === '/trash';
     return html`<div class="layout">
-      <${Sidebar} projectId=${m?.[1]} session=${session} />
-      <main class="main">${m ? html`<${ProjectView} key=${m[1]} projectId=${m[1]} folderId=${r.query.get('f')} />` : html`<${Home} />`}</main>
+      <${Sidebar} projectId=${m?.[1]} session=${session} trash=${trash} />
+      <main class="main">${m ? html`<${ProjectView} key=${m[1]} projectId=${m[1]} folderId=${r.query.get('f')} />` : trash ? html`<${TrashPage} />` : html`<${Home} />`}</main>
       <${UploadTray} assetHref=${assetHref} />
     </div>`;
   }
@@ -64,7 +65,7 @@ export function OwnerApp({ session }) {
 }
 
 // ---------------- sidebar ----------------
-function Sidebar({ projectId, session }) {
+function Sidebar({ projectId, session, trash }) {
   const ov = useOverview();
   const newProject = async () => {
     const name = await promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. Smith Wedding 2026', confirmLabel: 'Create project' });
@@ -92,6 +93,7 @@ function Sidebar({ projectId, session }) {
         ${ov?.projects.map(
           (p) => html`<a key=${p.id} href=${`/p/${p.id}`} class=${cls('side-item', p.id === projectId && 'active')}>
             <span class="side-dot" style=${`background:${projectColor(p.id)}`}></span><span class="side-name">${p.name}</span>
+            ${p.cleanup?.state === 'warning' && html`<span class="side-clock" title=${`Will be deleted on ${shortDate(p.cleanup.deleteAt)} unless you keep it`}><${Icon} name="clock" size=${13} /></span>`}
             ${p.unseen > 0 && html`<span class="count" title=${`${p.unseen} new from reviewers`}>${p.unseen}</span>`}
           </a>`
         )}
@@ -105,6 +107,7 @@ function Sidebar({ projectId, session }) {
         <div class="meter"><div style=${`width:${pct}%`} class=${pct > 90 ? 'hot' : ''}></div></div>
       </div>`}
       <div class="side-actions">
+        <a class=${cls('side-btn', trash && 'active')} href="/trash"><${Icon} name="trash" size=${16} />Recently deleted${ov?.trash.count > 0 && html`<span class="side-btn-count">${ov.trash.count}</span>`}</a>
         <button class="side-btn" onClick=${() => openSettings(refreshOverview)}><${Icon} name="settings" size=${16} />Settings</button>
         <button class="side-btn" onClick=${logout} title=${session.ownerEmail || ''}><${Icon} name="logout" size=${16} />Sign out</button>
       </div>
@@ -119,7 +122,7 @@ function Home() {
     if (ov?.projects.length) navigate(`/p/${ov.projects[0].id}`, { replace: true });
   }, [ov]);
   if (!ov || ov.projects.length) return html`<div class="page-center"><${Spinner} size=${28} /></div>`;
-  return html`<div class="page-center"><${EmptyState} icon="film" title="Welcome to Cutroom">
+  return html`<div class="page-center"><${EmptyState} icon="film" title=${ov.trash.count ? 'No projects' : 'Welcome to Cutroom'}>
     <p>Create a project, upload your cuts, and send clients a review link. They can comment on exact frames, draw on the picture and approve, without an account.</p>
     <button class="btn btn-primary" onClick=${async () => {
       const name = await promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. Smith Wedding 2026', confirmLabel: 'Create project' });
@@ -254,6 +257,7 @@ function ProjectView({ projectId, folderId }) {
       pos || { align: 'right' }
     );
 
+  const kept = !!overviewStore.data?.projects.find((p) => p.id === projectId)?.keepForever;
   const projectMenu = (e) =>
     openMenu(e.currentTarget, [
       { label: 'Rename project', icon: 'pencil', onClick: async () => {
@@ -261,20 +265,11 @@ function ProjectView({ projectId, folderId }) {
           if (name) act(() => api(`/api/projects/${projectId}`, { method: 'PATCH', body: { name } }));
         } },
       { label: 'Review links', icon: 'link', onClick: () => openLinksManager(projectId, project.name) },
+      { label: 'Never auto-delete', icon: 'lock', checked: kept, onClick: () =>
+          act(() => api(`/api/projects/${projectId}`, { method: 'PATCH', body: { keepForever: !kept } }),
+            kept ? 'This project can be auto-deleted again if it goes unused' : 'This project will never be auto-deleted') },
       { divider: true },
-      { label: 'Delete project', icon: 'trash', danger: true, onClick: async () => {
-          const typed = await promptDialog({ title: 'Delete project', label: `Type the project name to confirm. Everything in “${project.name}” will be deleted.`, confirmLabel: 'Delete project' });
-          if (typed === undefined) return;
-          if (typed !== project.name) return toast('The name did not match, nothing was deleted', 'error');
-          try {
-            await api(`/api/projects/${projectId}`, { method: 'DELETE' });
-            toast('Project deleted', 'success');
-            await refreshOverview();
-            navigate('/');
-          } catch (err) {
-            toastError(err);
-          }
-        } },
+      { label: 'Delete project', icon: 'trash', danger: true, onClick: () => deleteProject({ id: projectId, name: project.name }, () => navigate('/')) },
     ]);
 
   const newFolder = async () => {
@@ -289,6 +284,7 @@ function ProjectView({ projectId, folderId }) {
   const current = crumbs[crumbs.length - 1];
 
   return html`<div class=${cls('project', dropActive && 'drop-active')} ...${dropProps}>
+    <${CleanupBanner} />
     <div class="topbar">
       <div class="crumbs">
         ${crumbs.map((c, i) =>
@@ -349,6 +345,130 @@ function CrumbLink({ c, projectId, onDropAsset }) {
       const id = window.__cutroomDragAsset;
       if (id) onDropAsset(id);
     }}>${c.name}</a>`;
+}
+
+// ---------------- unused projects & recently deleted ----------------
+const shortDate = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+async function deleteProject(p, after) {
+  const ok = await confirmDialog({
+    title: `Delete “${p.name}”?`,
+    message: `It moves to Recently deleted, where you can restore it with all its files, versions, comments and review links for ${overviewStore.data?.autoDelete?.restoreDays || 30} days. Its review links stop working until then.`,
+    confirmLabel: 'Delete project',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+    toast(`“${p.name}” moved to Recently deleted`, 'success');
+    await refreshOverview();
+    after?.();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+// Shown at the top of every page while a project is due to be auto-deleted.
+function CleanupBanner() {
+  const ov = useOverview();
+  const due = (ov?.projects || []).filter((p) => p.cleanup?.state === 'warning').sort((a, b) => a.cleanup.deleteAt - b.cleanup.deleteAt);
+  const unseen = due.filter((p) => !p.cleanup.seen).map((p) => p.id).join(',');
+  useEffect(() => {
+    // The countdown only starts once the reminder has actually been on screen.
+    if (unseen) api('/api/cleanup/seen', { method: 'POST', body: { projectIds: unseen.split(',') } }).then(refreshOverview, () => {});
+  }, [unseen]);
+  if (!due.length) return null;
+  const run = async (fn, msg) => {
+    try {
+      await fn();
+      toast(msg, 'success');
+      refreshOverview();
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return html`<div class="cleanup-banner" role="status">
+    <div class="cleanup-title"><${Icon} name="clock" size=${16} />${due.length === 1 ? 'A project you haven’t used in a while will be deleted soon' : `${due.length} projects you haven’t used in a while will be deleted soon`}</div>
+    ${due.map(
+      (p) => html`<div class="cleanup-row" key=${p.id}>
+        <div class="cleanup-text">
+          <a href=${`/p/${p.id}`}><b>${p.name}</b></a>
+          <span>Not used for ${p.cleanup.idleDays} days. It will be deleted on <b>${shortDate(p.cleanup.deleteAt)}</b>${p.size ? ` to free ${fmtBytes(p.size)}` : ''}.</span>
+        </div>
+        <div class="cleanup-actions">
+          <button class="btn btn-sm btn-primary" title="Restart the clock: it won't be due again for another ${ov.autoDelete.days} days" onClick=${() => run(() => api(`/api/projects/${p.id}/keep`, { method: 'POST' }), `Keeping “${p.name}”`)}>Keep</button>
+          <button class="btn btn-sm" onClick=${() => run(() => api(`/api/projects/${p.id}`, { method: 'PATCH', body: { keepForever: true } }), `“${p.name}” will never be auto-deleted`)}>Never delete</button>
+          <button class="btn btn-sm btn-quiet danger-text" onClick=${() => deleteProject(p, () => location.pathname === `/p/${p.id}` && navigate('/'))}>Delete now</button>
+        </div>
+      </div>`
+    )}
+  </div>`;
+}
+
+function TrashPage() {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const load = () => api('/api/trash').then(setData, toastError);
+  useEffect(() => {
+    load();
+  }, []);
+  const restore = async (p) => {
+    setBusy(p.id);
+    try {
+      await api(`/api/trash/${p.id}/restore`, { method: 'POST' });
+      toast(`Restored “${p.name}”`, 'success');
+      await refreshOverview();
+      await load();
+    } catch (e) {
+      toastError(e);
+    }
+    setBusy(null);
+  };
+  const destroy = async (p) => {
+    const ok = await confirmDialog({
+      title: `Delete “${p.name}” forever?`,
+      message: `${p.assetCount ? `Its ${p.assetCount} file${p.assetCount === 1 ? '' : 's'}${p.size ? ` (${fmtBytes(p.size)})` : ''} will be permanently deleted from your storage, along with` : 'This permanently deletes'} all comments and review links. This can’t be undone.`,
+      confirmLabel: 'Delete forever',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(p.id);
+    try {
+      await api(`/api/trash/${p.id}`, { method: 'DELETE' });
+      toast(`“${p.name}” was permanently deleted`, 'success');
+      await refreshOverview();
+      await load();
+    } catch (e) {
+      toastError(e);
+    }
+    setBusy(null);
+  };
+  return html`<div class="project">
+    <${CleanupBanner} />
+    <div class="topbar"><div class="crumbs"><span class="crumb current">Recently deleted</span></div></div>
+    <div class="content">
+      ${!data
+        ? html`<div class="center-pad"><${Spinner} /></div>`
+        : !data.projects.length
+        ? html`<div class="page-center"><${EmptyState} icon="trash" title="Nothing here"><p>Deleted projects stay here for ${data.restoreDays} days, so you can restore them if you need them again.</p></${EmptyState}></div>`
+        : html`<p class="muted-text trash-intro">Projects here can be restored with all their files, versions, comments and review links. After ${data.restoreDays} days they are permanently deleted. Their space in Google Drive is freed when the files leave the Drive trash, or straight away with <b>Delete forever</b>.</p>
+          <div class="trash-list">
+            ${data.projects.map(
+              (p) => html`<div class="trash-row" key=${p.id}>
+                <div class="trash-text">
+                  <b>${p.name}</b>
+                  <span class="muted-text small">${p.assetCount} file${p.assetCount === 1 ? '' : 's'} · ${fmtBytes(p.size)} · ${p.deletedBy === 'auto' ? 'Deleted automatically (unused)' : 'Deleted by you'} on ${shortDate(p.deletedAt)}</span>
+                </div>
+                <span class=${cls('trash-days', p.daysLeft <= 3 && 'warn-text')}>${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} left</span>
+                <div class="cleanup-actions">
+                  <button class="btn btn-sm btn-primary" disabled=${busy === p.id} onClick=${() => restore(p)}><${Icon} name="undo" size=${15} />Restore</button>
+                  <button class="btn btn-sm btn-quiet danger-text" disabled=${busy === p.id} onClick=${() => destroy(p)}>Delete forever</button>
+                </div>
+              </div>`
+            )}
+          </div>`}
+    </div>
+  </div>`;
 }
 
 // ---------------- player (owner) ----------------

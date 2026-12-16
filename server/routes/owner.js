@@ -7,8 +7,12 @@ import { GB, httpError, newId, cleanName, baseName } from '../util.js';
 import {
   STATUSES, getProject, getFolder, getAsset, getVersion, getComment, folderChain, descendantFolderIds,
   listAssets, listFolders, versionList, commentList, cleanCommentInput, renumber, removeFilesLater,
-  touchAsset, storageSummary, storageLimit, assetCardById,
+  touchAsset, touchProject, storageSummary, storageLimit, assetCardById,
 } from '../model.js';
+import {
+  autoDeleteSettings, cleanupState, markReminderSeen, moveToTrash, restoreFromTrash, deleteForever, trashList,
+  AUTO_DELETE_CHOICES, NOTICE_DAYS, RESTORE_DAYS,
+} from '../lifecycle.js';
 import { exportComments } from '../export.js';
 
 export const owner = express.Router();
@@ -19,39 +23,82 @@ const ownerName = () => getSetting('owner_name') || 'Owner';
 // ---------------- overview & projects ----------------
 owner.get('/overview', (req, res) => {
   const projects = q.all(`
-    SELECT p.id, p.name, p.created_at, p.updated_at,
+    SELECT p.id, p.name, p.created_at, p.updated_at, p.active_at, p.keep_forever, p.warned_at,
       (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id) AS asset_count,
       (SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = p.id) AS size,
       (SELECT COUNT(*) FROM comments c JOIN versions v ON v.id = c.version_id JOIN assets a ON a.id = v.asset_id
         WHERE a.project_id = p.id AND c.seen = 0 AND c.is_owner = 0) AS unseen
-    FROM projects p ORDER BY p.name COLLATE NOCASE`);
+    FROM projects p WHERE p.deleted_at IS NULL ORDER BY p.name COLLATE NOCASE`);
+  const auto = autoDeleteSettings();
+  const now = Date.now();
+  const trash = q.get(`SELECT COUNT(*) AS n, COALESCE(SUM((SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = p.id)), 0) AS size
+    FROM projects p WHERE p.deleted_at IS NOT NULL`);
   res.json({
-    projects: projects.map((p) => ({ id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, updatedAt: p.updated_at })),
+    projects: projects.map((p) => ({
+      id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, updatedAt: p.updated_at,
+      keepForever: !!p.keep_forever, cleanup: cleanupState(p, auto, now),
+    })),
     storage: storageSummary(),
+    autoDelete: { ...auto, noticeDays: NOTICE_DAYS, restoreDays: RESTORE_DAYS },
+    trash: { count: trash.n, size: trash.size },
   });
+});
+
+// The auto-delete reminder is on the owner's screen: from now on the countdown is real.
+owner.post('/cleanup/seen', (req, res) => {
+  const ids = Array.isArray(req.body.projectIds) ? req.body.projectIds.slice(0, 500).map(String) : [];
+  markReminderSeen(ids);
+  res.json({ ok: true });
+});
+
+owner.post('/projects/:id/keep', (req, res) => {
+  const p = getProject(req.params.id);
+  touchProject(p.id);
+  res.json({ ok: true });
 });
 
 owner.post('/projects', (req, res) => {
   const t = Date.now();
   const id = newId();
-  q.run('INSERT INTO projects(id, name, created_at, updated_at) VALUES(?, ?, ?, ?)', id, cleanName(req.body.name, 'Untitled project'), t, t);
+  q.run('INSERT INTO projects(id, name, created_at, updated_at, active_at) VALUES(?, ?, ?, ?, ?)', id, cleanName(req.body.name, 'Untitled project'), t, t, t);
   res.json({ id });
 });
 
 owner.patch('/projects/:id', async (req, res) => {
   const p = getProject(req.params.id);
-  const name = cleanName(req.body.name, p.name);
-  q.run('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?', name, Date.now(), p.id);
-  if (p.storage_folder_id) await storage.renameFolder(p.storage_folder_id, name);
+  if (req.body.name !== undefined) {
+    const name = cleanName(req.body.name, p.name);
+    q.run('UPDATE projects SET name = ? WHERE id = ?', name, p.id);
+    touchProject(p.id);
+    if (p.storage_folder_id) await storage.renameFolder(p.storage_folder_id, name);
+  }
+  if (req.body.keepForever !== undefined) {
+    q.run('UPDATE projects SET keep_forever = ?, warned_at = NULL WHERE id = ?', !!req.body.keepForever, p.id);
+    // Turning protection off shouldn't make an old project disappear straight away.
+    if (!req.body.keepForever) touchProject(p.id);
+  }
   res.json({ ok: true });
 });
 
+// Deleting goes to Recently deleted first; see lifecycle.js.
 owner.delete('/projects/:id', async (req, res) => {
   const p = getProject(req.params.id);
-  const files = q.all('SELECT v.storage_file_id AS f FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ?', p.id).map((r) => r.f);
-  q.run('DELETE FROM projects WHERE id = ?', p.id);
-  if (p.storage_folder_id) storage.removeFolder(p.storage_folder_id).catch((e) => console.error(e.message));
-  else removeFilesLater(files);
+  await moveToTrash(p.id, 'owner');
+  res.json({ ok: true });
+});
+
+// ---------------- recently deleted ----------------
+owner.get('/trash', (req, res) => {
+  res.json({ projects: trashList(), restoreDays: RESTORE_DAYS });
+});
+
+owner.post('/trash/:id/restore', async (req, res) => {
+  await restoreFromTrash(req.params.id);
+  res.json({ ok: true });
+});
+
+owner.delete('/trash/:id', async (req, res) => {
+  await deleteForever(req.params.id);
   res.json({ ok: true });
 });
 
@@ -83,6 +130,7 @@ owner.post('/folders', (req, res) => {
   if (parentId && getFolder(parentId).project_id !== p.id) throw httpError(400, 'Parent folder is in another project');
   const id = newId();
   q.run('INSERT INTO folders(id, project_id, parent_id, name, created_at) VALUES(?, ?, ?, ?, ?)', id, p.id, parentId, cleanName(req.body.name, 'New folder'), Date.now());
+  touchProject(p.id);
   res.json({ id });
 });
 
@@ -246,9 +294,9 @@ owner.post('/versions/:id/comments', (req, res) => {
   const t = Date.now();
   const id = newId();
   q.run(
-    `INSERT INTO comments(id, version_id, parent_id, kind, author_name, is_owner, body, time_in, time_out, annotation, seen, created_at, updated_at)
-     VALUES(?, ?, ?, 'comment', ?, 1, ?, ?, ?, ?, 1, ?, ?)`,
-    id, v.id, parentId, ownerName(), c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, t, t
+    `INSERT INTO comments(id, version_id, parent_id, kind, author_name, is_owner, body, time_in, time_out, annotation, area, seen, created_at, updated_at)
+     VALUES(?, ?, ?, 'comment', ?, 1, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    id, v.id, parentId, ownerName(), c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, c.area ? JSON.stringify(c.area) : null, t, t
   );
   touchAsset(v.asset_id);
   res.json({ id });
@@ -344,6 +392,7 @@ owner.post('/shares', (req, res) => {
      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, Date.now()
   );
+  touchProject(p.id);
   res.json({ share: shareOut(q.get('SELECT * FROM shares WHERE id = ?', id)) });
 });
 
@@ -382,6 +431,7 @@ owner.get('/settings', async (req, res) => {
     account,
     accountError,
     driveFolderUrl: config.storage === 'drive' && root ? `https://drive.google.com/drive/folders/${root}` : null,
+    autoDelete: { ...autoDeleteSettings(), choices: AUTO_DELETE_CHOICES, noticeDays: NOTICE_DAYS, restoreDays: RESTORE_DAYS },
   });
 });
 
@@ -393,5 +443,18 @@ owner.patch('/settings', (req, res) => {
     setSetting('storage_limit_bytes', Math.round(gb * GB));
   }
   if (b.ownerName !== undefined) setSetting('owner_name', cleanName(b.ownerName, 'Owner').slice(0, 80));
+  if (b.autoDeleteEnabled !== undefined) {
+    const was = autoDeleteSettings().enabled;
+    setSetting('auto_delete_enabled', b.autoDeleteEnabled ? '1' : '0');
+    // Reminders seen before auto-delete was switched off don't carry over: switching it
+    // back on always gives a fresh notice period.
+    if (!was && b.autoDeleteEnabled) q.run('UPDATE projects SET warned_at = NULL');
+  }
+  if (b.autoDeleteDays !== undefined) {
+    const days = Number(b.autoDeleteDays);
+    if (!AUTO_DELETE_CHOICES.includes(days)) throw httpError(400, `Choose one of: ${AUTO_DELETE_CHOICES.join(', ')} days`);
+    if (days !== autoDeleteSettings().days) q.run('UPDATE projects SET warned_at = NULL');
+    setSetting('auto_delete_days', days);
+  }
   res.json({ ok: true });
 });

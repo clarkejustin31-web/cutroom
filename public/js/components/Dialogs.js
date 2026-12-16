@@ -238,19 +238,23 @@ function SettingsBody({ close, onSaved }) {
   const [s, setS] = useState(null);
   const [limit, setLimit] = useState('');
   const [name, setName] = useState('');
+  const [autoOn, setAutoOn] = useState(true);
+  const [autoDays, setAutoDays] = useState(90);
   useEffect(() => {
     api('/api/settings')
       .then((r) => {
         setS(r);
         setLimit(String(r.storageLimitGb));
         setName(r.ownerName);
+        setAutoOn(r.autoDelete.enabled);
+        setAutoDays(r.autoDelete.days);
       })
       .catch(toastError);
   }, []);
   const save = async (e) => {
     e.preventDefault();
     try {
-      await api('/api/settings', { method: 'PATCH', body: { storageLimitGb: Number(limit), ownerName: name } });
+      await api('/api/settings', { method: 'PATCH', body: { storageLimitGb: Number(limit), ownerName: name, autoDeleteEnabled: autoOn, autoDeleteDays: Number(autoDays) } });
       toast('Settings saved', 'success');
       onSaved?.();
       close(true);
@@ -279,6 +283,16 @@ function SettingsBody({ close, onSaved }) {
               </div>
             </div>`
           : html`<div class="info-box"><${Icon} name="alert" size=${18} /><div>Files are stored on this server's disk (local mode). Set up Google Drive in <code>.env</code> to store them in Drive. See README.</div></div>`}
+      </div>
+      <div class="settings-section">
+        <h3>Unused projects</h3>
+        <${Toggle} checked=${autoOn} onChange=${setAutoOn} label="Delete projects nobody has used in a while"
+          hint="Uploads, comments, approvals and clients opening review links all count as use." />
+        ${autoOn && html`<label class="field"><span>Delete after</span>
+          <select value=${autoDays} onChange=${(e) => setAutoDays(Number(e.target.value))}>
+            ${s.autoDelete.choices.map((d) => html`<option value=${d}>${d} days without use</option>`)}
+          </select></label>`}
+        <p class="muted-text small">Nothing is deleted without warning: Cutroom shows a reminder at least ${s.autoDelete.noticeDays} days before, with buttons to keep the project. Deleted projects can be restored from <b>Recently deleted</b> for ${s.autoDelete.restoreDays} days. To protect one project for good, choose <b>Never auto-delete</b> in its menu.</p>
       </div>
       <div class="settings-section">
         <h3>Your name on comments</h3>

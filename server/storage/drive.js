@@ -204,6 +204,27 @@ export function createDriveStorage() {
     async removeFolder(folderId) {
       return this.remove(folderId);
     },
+    // A project folder in the trash takes everything inside it along; restoring the
+    // folder brings those files back too.
+    async trashFolder(folderId) {
+      return this.remove(folderId);
+    },
+    async untrashFolder(folderId) {
+      try {
+        await api('PATCH', `/drive/v3/files/${encodeURIComponent(folderId)}`, { query: { fields: 'id' }, json: { trashed: false } });
+      } catch (e) {
+        if (e.extra?.driveStatus === 404) throw httpError(410, "Google Drive has already permanently deleted this project's files, so it can't be restored.");
+        throw e;
+      }
+    },
+    // Permanent: skips the trash. For a folder, everything inside it goes too.
+    async destroy(fileId) {
+      try {
+        await api('DELETE', `/drive/v3/files/${encodeURIComponent(fileId)}`);
+      } catch (e) {
+        if (e.extra?.driveStatus !== 404) throw e;
+      }
+    },
     async renameFolder(folderId, name) {
       await api('PATCH', `/drive/v3/files/${encodeURIComponent(folderId)}`, { query: { fields: 'id' }, json: { name } }).catch(() => {});
     },

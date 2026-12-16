@@ -8,7 +8,9 @@ export const STATUSES = ['none', 'in_progress', 'needs_review', 'changes', 'appr
 
 // ---------- storage accounting ----------
 export const storageLimit = () => Number(getSetting('storage_limit_bytes')) || config.storageLimitGb * GB;
-export const storageUsed = () => q.get('SELECT COALESCE(SUM(size), 0) AS n FROM versions').n;
+// Projects in Recently deleted don't count: deleting a project frees its share of the allowance.
+export const storageUsed = () =>
+  q.get('SELECT COALESCE(SUM(v.size), 0) AS n FROM versions v JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id WHERE p.deleted_at IS NULL').n;
 export const storageReserved = () =>
   q.get("SELECT COALESCE(SUM(size), 0) AS n FROM uploads WHERE status = 'pending' AND created_at > ?", Date.now() - 7 * 864e5).n;
 
@@ -21,7 +23,7 @@ const need = (row, what) => {
   if (!row) throw httpError(404, `${what} not found`);
   return row;
 };
-export const getProject = (id) => need(q.get('SELECT * FROM projects WHERE id = ?', id), 'Project');
+export const getProject = (id) => need(q.get('SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL', id), 'Project');
 export const getFolder = (id) => need(q.get('SELECT * FROM folders WHERE id = ?', id), 'Folder');
 export const getAsset = (id) => need(q.get('SELECT * FROM assets WHERE id = ?', id), 'Asset');
 export const getVersion = (id) =>
@@ -162,6 +164,7 @@ export function commentList(versionId, { forOwner = false, reviewerHash = null }
     timeIn: c.time_in,
     timeOut: c.time_out,
     annotation: c.annotation ? JSON.parse(c.annotation) : null,
+    area: c.area ? JSON.parse(c.area) : null,
     completed: !!c.completed,
     seen: !!c.seen,
     createdAt: c.created_at,
@@ -188,12 +191,25 @@ function cleanAnnotation(a) {
   });
   return shapes.length ? { shapes } : null;
 }
+// A marked area of the frame: a box {x, y, w, h}, or a pin when w and h are 0.
+function cleanArea(a) {
+  if (!a) return null;
+  if (typeof a !== 'object') throw httpError(400, 'Invalid area');
+  const x = clamp01(a.x);
+  const y = clamp01(a.y);
+  let w = Math.min(clamp01(a.w), 1 - x);
+  let h = Math.min(clamp01(a.h), 1 - y);
+  if (w < 0.005 || h < 0.005) w = h = 0;
+  return { x, y, w: Math.round(w * 10000) / 10000, h: Math.round(h * 10000) / 10000 };
+}
 const clamp01 = (n) => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 10000) / 10000;
 
 export function cleanCommentInput(input, version, { isReply }) {
   const body = String(input.body ?? '').trim().slice(0, 5000);
   const annotation = isReply ? null : cleanAnnotation(input.annotation);
+  const area = isReply ? null : cleanArea(input.area);
   if (!body && !annotation) throw httpError(400, 'Comment is empty');
+  if (area && !body) throw httpError(400, 'Write a comment for the marked area');
   let timeIn = null;
   let timeOut = null;
   if (!isReply && input.timeIn !== null && input.timeIn !== undefined && input.timeIn !== '') {
@@ -204,7 +220,7 @@ export function cleanCommentInput(input, version, { isReply }) {
       if (t > timeIn) timeOut = t;
     }
   }
-  return { body, annotation, timeIn, timeOut };
+  return { body, annotation, area, timeIn, timeOut };
 }
 
 // ---------- housekeeping ----------
@@ -229,9 +245,14 @@ export function removeFilesLater(fileIds) {
   })();
 }
 
+// Something happened in a project: it is in use, so its auto-delete clock starts again.
+export function touchProject(projectId, t = Date.now()) {
+  q.run('UPDATE projects SET updated_at = ?, active_at = ?, warned_at = NULL WHERE id = ?', t, t, projectId);
+}
+
 export function touchAsset(assetId) {
   const t = Date.now();
   const a = q.get('SELECT project_id FROM assets WHERE id = ?', assetId);
   q.run('UPDATE assets SET updated_at = ? WHERE id = ?', t, assetId);
-  if (a) q.run('UPDATE projects SET updated_at = ? WHERE id = ?', t, a.project_id);
+  if (a) touchProject(a.project_id, t);
 }

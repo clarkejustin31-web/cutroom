@@ -15,7 +15,12 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   storage_folder_id TEXT,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  active_at INTEGER,                         -- last upload, comment, approval or client view
+  keep_forever INTEGER NOT NULL DEFAULT 0,   -- never auto-delete
+  warned_at INTEGER,                         -- when the owner first saw the auto-delete reminder
+  deleted_at INTEGER,                        -- in Recently deleted since then
+  deleted_by TEXT                            -- 'owner' | 'auto'
 );
 
 CREATE TABLE IF NOT EXISTS folders (
@@ -75,6 +80,7 @@ CREATE TABLE IF NOT EXISTS comments (
   time_in REAL,
   time_out REAL,
   annotation TEXT,
+  area TEXT,                      -- marked region {x,y,w,h} in 0..1 of the picture; w=h=0 is a pin
   completed INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -115,6 +121,23 @@ CREATE TABLE IF NOT EXISTS uploads (
   created_at INTEGER NOT NULL
 );
 `);
+
+// ---- upgrades for databases created by older versions ----
+const projectCols = new Set(db.prepare('PRAGMA table_info(projects)').all().map((c) => c.name));
+for (const [col, def] of [
+  ['active_at', 'INTEGER'],
+  ['keep_forever', 'INTEGER NOT NULL DEFAULT 0'],
+  ['warned_at', 'INTEGER'],
+  ['deleted_at', 'INTEGER'],
+  ['deleted_by', 'TEXT'],
+]) {
+  if (!projectCols.has(col)) db.exec(`ALTER TABLE projects ADD COLUMN ${col} ${def}`);
+}
+const commentCols = new Set(db.prepare('PRAGMA table_info(comments)').all().map((c) => c.name));
+if (!commentCols.has('area')) db.exec('ALTER TABLE comments ADD COLUMN area TEXT');
+// Projects without a recorded activity date get their latest known change.
+db.exec(`UPDATE projects SET active_at = MAX(created_at, updated_at,
+  COALESCE((SELECT MAX(a.updated_at) FROM assets a WHERE a.project_id = projects.id), 0)) WHERE active_at IS NULL`);
 
 const cache = new Map();
 function stmt(sql) {

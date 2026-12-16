@@ -18,6 +18,7 @@ const { review } = await import('./routes/review.js');
 const { uploads, cleanupStaleUploads } = await import('./routes/uploads.js');
 const { media } = await import('./routes/media.js');
 const { HttpError } = await import('./util.js');
+const { housekeeping } = await import('./lifecycle.js');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pub = path.join(root, 'public');
@@ -92,6 +93,11 @@ if (config.storage === 'local' && !config.adminPassword) {
 
 cleanupStaleUploads();
 setInterval(cleanupStaleUploads, 6 * 3600 * 1000).unref();
+
+// Auto-delete of unused projects and emptying of Recently deleted (see lifecycle.js).
+const runHousekeeping = () => housekeeping().catch((e) => console.error('[cleanup]', e));
+setTimeout(runHousekeeping, 30_000).unref();
+setInterval(runHousekeeping, Number(process.env.HOUSEKEEPING_INTERVAL_MS) || 3600 * 1000).unref();
 
 app.listen(config.port, () => {
   console.log(`Cutroom is running on ${config.publicUrl} (port ${config.port}, storage: ${config.storage === 'drive' ? 'Google Drive' : 'local disk at ' + config.dataDir})`);

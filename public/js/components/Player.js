@@ -3,6 +3,7 @@ import { html, createStore, useStore, fmtTC, fmtFps, fmtBytes, fmtDuration, time
 import { Icon } from '../icons.js';
 import { openMenu, Spinner, StatusPill, kindIcon, EmptyState } from './ui.js';
 import { AnnotationLayer } from './Annotation.js';
+import { AreaPicker, AreaMarkers, AreaComposer, areaNumbers } from './AreaComments.js';
 import { CommentsPanel } from './Comments.js';
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -56,11 +57,16 @@ function Workspace({ adapter, data, version, reload, setData }) {
   const [showAnno, setShowAnno] = useState(false);
   const [draw, setDraw] = useState({ on: false, tool: 'arrow', color: '#ff3b30', shapes: [] });
   const [rangeIn, setRangeIn] = useState(null);
+  const [area, setArea] = useState({ on: false, draft: null });
+  const [hoverId, setHoverId] = useState(null);
   const [rect, setRect] = useState(null);
   const [buffering, setBuffering] = useState(false);
   const [started, setStarted] = useState(false);
   const [mediaError, setMediaError] = useState(null);
   const timed = version.kind === 'video' || version.kind === 'audio';
+  const visual = version.playable && (version.kind === 'video' || version.kind === 'image');
+  const canMark = visual && adapter.canComment;
+  const areaNums = useMemo(() => areaNumbers(comments), [comments]);
 
   // ----- comments -----
   const loadComments = useCallback(async () => {
@@ -156,6 +162,7 @@ function Workspace({ adapter, data, version, reload, setData }) {
     const el = m();
     if (!el || !timed) return;
     if (draw.on) setDraw((d) => ({ ...d, on: false }));
+    if (area.on) stopArea();
     el.paused ? el.play().catch(() => {}) : el.pause();
   };
   const pause = () => m()?.pause?.();
@@ -170,6 +177,7 @@ function Workspace({ adapter, data, version, reload, setData }) {
   const selectComment = (c, { scroll = false } = {}) => {
     setSelectedId(c.id);
     if (draw.on) setDraw((d) => ({ ...d, on: false, shapes: [] }));
+    if (area.on) stopArea();
     if (c.timeIn !== null && c.timeIn !== undefined && timed) {
       pause();
       seek(c.timeIn);
@@ -183,7 +191,36 @@ function Workspace({ adapter, data, version, reload, setData }) {
     pause();
     setSelectedId(null);
     setShowAnno(false);
+    stopArea();
     setDraw((d) => ({ ...d, on: true }));
+  };
+
+  // ----- area comments -----
+  const startArea = () => {
+    if (!canMark) return;
+    pause();
+    setStarted(true);
+    setSelectedId(null);
+    setShowAnno(false);
+    setDraw((d) => ({ ...d, on: false, shapes: [] }));
+    setArea({ on: true, draft: null });
+    // On phones the comment list sits under the video: bring the frame back into view.
+    requestAnimationFrame(() => stageRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
+  const stopArea = () => setArea({ on: false, draft: null });
+  // Read through a ref: a key press can reach the previous render's handler.
+  const areaOn = useRef(false);
+  areaOn.current = area.on;
+  const toggleArea = () => (areaOn.current ? stopArea() : startArea());
+  const areaPosted = async (id) => {
+    stopArea();
+    setRangeIn(null);
+    await loadComments();
+    if (id) {
+      setSelectedId(id);
+      setShowAnno(true);
+      requestAnimationFrame(() => document.getElementById('c-' + id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    }
   };
 
   // ----- keyboard -----
@@ -212,10 +249,12 @@ function Workspace({ adapter, data, version, reload, setData }) {
         else el.playbackRate = Math.min(2, el.playbackRate >= 1 ? el.playbackRate * 2 : 1);
       } else if (k === 'f' || k === 'F') fullscreen();
       else if (k === 'm' || k === 'M') m() && (m().muted = !m().muted);
+      else if ((k === 'a' || k === 'A') && canMark) toggleArea();
       else if (k === 'c' || k === 'C' || k === 'Enter') {
         e.preventDefault();
         document.querySelector('.composer textarea')?.focus();
       } else if (k === 'Escape') {
+        stopArea();
         setDraw((d) => ({ ...d, on: false, shapes: [] }));
         setSelectedId(null);
         setRangeIn(null);
@@ -317,13 +356,20 @@ function Workspace({ adapter, data, version, reload, setData }) {
 
     <div class="player-body">
       <div class="stage-col">
-        <div class=${cls('stage', draw.on && 'drawing')} ref=${stageRef}>
-          <div class="media-box" onClick=${(e) => !draw.on && e.target.closest('.media-box') && timed && togglePlay()}>
+        <div class=${cls('stage', draw.on && 'drawing', area.on && 'marking')} ref=${stageRef}>
+          <div class="media-box" onClick=${(e) => !draw.on && !area.on && e.target.closest('.media-box') && timed && togglePlay()}>
             ${media}
             ${version.playable && html`<${AnnotationLayer} rect=${rect} shapes=${annoShapes} editable=${draw.on} tool=${draw.tool} color=${draw.color}
               onChange=${(shapes) => setDraw((d) => ({ ...d, shapes }))} />`}
+            ${visual && html`<${AreaMarkers} rect=${rect} comments=${comments} nums=${areaNums} clock=${clock} fps=${fps} timed=${timed}
+              playing=${playing} selectedId=${showAnno ? selectedId : null} hoverId=${hoverId} setHoverId=${setHoverId}
+              onSelect=${(c) => selectComment(c, { scroll: true })} dim=${draw.on || area.on} />`}
+            ${area.on && html`<${AreaPicker} rect=${rect} draft=${area.draft} onDraft=${(draft) => setArea({ on: true, draft })} />`}
+            ${area.on && !area.draft && html`<div class="area-hint"><${Icon} name="select" size=${15} />Drag to mark an area, or click to drop a pin<span class="area-hint-esc">Esc to cancel</span></div>`}
+            ${area.on && html`<${AreaComposer} adapter=${adapter} version=${version} rect=${rect} draft=${area.draft} timed=${timed}
+              clock=${clock} fps=${fps} tcMode=${tcMode} rangeIn=${rangeIn} onCancel=${stopArea} onPosted=${areaPosted} />`}
             ${buffering && playing && html`<div class="stage-spinner"><${Spinner} size=${36} /></div>`}
-            ${!playing && !started && timed && version.playable && !draw.on && !mediaError && html`<button class="big-play" onClick=${(e) => (e.stopPropagation(), togglePlay())} aria-label="Play"><${Icon} name="play" size=${30} /></button>`}
+            ${!playing && !started && timed && version.playable && !draw.on && !area.on && !mediaError && html`<button class="big-play" onClick=${(e) => (e.stopPropagation(), togglePlay())} aria-label="Play"><${Icon} name="play" size=${30} /></button>`}
           </div>
           ${timed && version.playable && !mediaError
             ? html`<${Controls} mediaRef=${mediaRef} clock=${clock} playing=${playing} duration=${duration} fps=${fps} tcMode=${tcMode}
@@ -336,7 +382,7 @@ function Workspace({ adapter, data, version, reload, setData }) {
       <${CommentsPanel} adapter=${adapter} version=${version} comments=${comments} reload=${loadComments} timed=${timed && version.playable}
         clock=${clock} fps=${fps} tcMode=${tcMode} selectedId=${selectedId} onSelect=${selectComment} pause=${pause}
         draw=${draw} setDraw=${setDraw} startDrawing=${startDrawing} rangeIn=${rangeIn} setRangeIn=${setRangeIn}
-        canDraw=${version.playable && (version.kind === 'video' || version.kind === 'image')} />
+        canDraw=${visual} areaOn=${area.on} toggleArea=${toggleArea} areaNums=${areaNums} hoverId=${hoverId} setHoverId=${setHoverId} />
     </div>
   </div>`;
 }

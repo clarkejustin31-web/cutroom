@@ -6,7 +6,7 @@ import { q, tx } from '../db.js';
 import { requireOwner } from '../auth.js';
 import { storage } from '../storage/index.js';
 import { httpError, newId, baseName, kindOf, cleanName, GB } from '../util.js';
-import { getProject, getFolder, getAsset, storageUsed, storageReserved, storageLimit, assetCardById, touchAsset } from '../model.js';
+import { getProject, getFolder, getAsset, storageUsed, storageReserved, storageLimit, assetCardById, touchAsset, touchProject } from '../model.js';
 
 export const uploads = express.Router();
 uploads.use(requireOwner);
@@ -29,6 +29,7 @@ uploads.post('/', async (req, res) => {
   if (folderId && getFolder(folderId).project_id !== project.id) throw httpError(400, 'Folder is in another project');
   const assetId = b.assetId || null;
   if (assetId && getAsset(assetId).project_id !== project.id) throw httpError(400, 'Asset is in another project');
+  touchProject(project.id); // an upload in progress keeps the project from being auto-deleted
 
   const limit = storageLimit();
   const used = storageUsed() + storageReserved();

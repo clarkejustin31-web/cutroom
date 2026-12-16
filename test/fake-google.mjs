@@ -100,9 +100,26 @@ export function startFakeGoogle({ port, email = 'owner@example.com', cors = true
       if (fm) {
         const f = files.get(fm[1]);
         if (!f) return json(res, 404, { error: { message: 'File not found' } });
+        // Like Drive: trashing a folder trashes what's inside it, and restoring it
+        // restores those too (but not files that were trashed on their own).
+        const descendants = (pid) => [...files.values()].filter((x) => x.parents?.includes(pid)).flatMap((x) => [x, ...descendants(x.id)]);
         if (req.method === 'PATCH') {
-          Object.assign(f, JSON.parse((await readBody(req)).toString()));
+          const body = JSON.parse((await readBody(req)).toString());
+          if (body.trashed === true && !f.trashed) {
+            for (const d of descendants(f.id)) if (!d.trashed) d.trashed = true;
+            f.explicitlyTrashed = true;
+          }
+          if (body.trashed === false && f.trashed) {
+            for (const d of descendants(f.id)) if (d.trashed && !d.explicitlyTrashed) d.trashed = false;
+            f.explicitlyTrashed = false;
+          }
+          Object.assign(f, body);
           return json(res, 200, pick(f, url.searchParams.get('fields')));
+        }
+        if (req.method === 'DELETE') {
+          for (const d of [f, ...descendants(f.id)]) files.delete(d.id);
+          res.writeHead(204);
+          return res.end();
         }
         if (url.searchParams.get('alt') === 'media') {
           const total = f.data.length;
