@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { html, api, useStore, route } from './lib.js';
+import { html, api, useStore, route, applyAppearance, adoptServerPrefs, me } from './lib.js';
 import { Overlays, Spinner } from './components/ui.js';
 import { OwnerApp } from './pages/OwnerApp.js';
 import { ReviewApp } from './pages/ReviewApp.js';
@@ -40,7 +40,16 @@ function App() {
   const [session, setSession] = useState(null);
   const review = r.path.match(/^\/r\/([\w-]+)/);
   useEffect(() => {
-    if (!review) api('/api/session').then(setSession).catch(() => setSession({ authenticated: false, mode: 'local' }));
+    if (!review)
+      api('/api/session')
+        .then((s) => {
+          if (s.authenticated) {
+            adoptServerPrefs(s.prefs);
+            me.set({ name: s.ownerName, avatar: s.ownerAvatar, title: s.ownerTitle });
+          }
+          setSession(s);
+        })
+        .catch(() => setSession({ authenticated: false, mode: 'local' }));
   }, [!!review]);
   if (review) return html`<${ReviewApp} token=${review[1]} /><${Overlays} />`;
   if (!session) return html`<div class="page-center"><${Spinner} size=${32} /></div>`;
@@ -55,4 +64,5 @@ function App() {
   return html`<${OwnerApp} session=${session} /><${Overlays} />`;
 }
 
+applyAppearance();
 render(html`<${App} />`, document.getElementById('app'));

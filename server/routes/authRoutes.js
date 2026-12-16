@@ -5,6 +5,15 @@ import { getSetting, setSetting } from '../db.js';
 import { makeToken, readToken, parseCookies, setCookie, clearCookie, startOwnerSession, endOwnerSession, ownerFromReq, rateLimit } from '../auth.js';
 import { storage } from '../storage/index.js';
 import { httpError } from '../util.js';
+import { ownerAvatarUrl } from '../avatars.js';
+
+const safeJson = (s) => {
+  try {
+    return s ? JSON.parse(s) : null;
+  } catch {
+    return null;
+  }
+};
 
 export const authRoutes = express.Router();
 
@@ -18,6 +27,9 @@ authRoutes.get('/api/session', (req, res) => {
     authenticated: !!s,
     ownerEmail: s ? getSetting('owner_email') || s.email : null,
     ownerName: s ? getSetting('owner_name') || 'Owner' : null,
+    ownerAvatar: s ? ownerAvatarUrl() : null,
+    ownerTitle: s ? getSetting('owner_title') || '' : null,
+    prefs: s ? safeJson(getSetting('ui_prefs')) : null,
     driveStatus: config.storage === 'drive' ? getSetting('drive_status', 'ok') : null,
   });
 });
@@ -95,6 +107,8 @@ authRoutes.get('/auth/google/callback', async (req, res) => {
 
   setSetting('owner_email', email);
   if (!getSetting('owner_name')) setSetting('owner_name', info.name || email.split('@')[0]);
+  // Only the address: the photo itself is copied only if the owner chooses it in their profile.
+  setSetting('owner_google_picture', typeof info.picture === 'string' ? info.picture.slice(0, 500) : null);
   setSetting('drive_status', 'ok');
   storage.primeToken(tok.access_token, tok.expires_in);
   try {

@@ -202,20 +202,23 @@ export function privacyPage() {
 <h2>Information we collect</h2>
 <h3>From the owner's Google account</h3>
 <ul>
-  <li><b>Basic profile:</b> your name and email address, through Google Sign-In (<code>openid</code>, <code>email</code> and <code>profile</code> scopes). We use them only to confirm that you are the account allowed to sign in, and to show your name on comments you write.</li>
+  <li><b>Basic profile:</b> your name, email address and the address of your Google profile photo, through Google Sign-In (<code>openid</code>, <code>email</code> and <code>profile</code> scopes). We use them only to confirm that you are the account allowed to sign in, to show your name on comments you write, and, only if you choose “Use my Google photo” in your Cutroom profile, to copy that photo as your profile picture.</li>
   <li><b>Google Drive files that Cutroom creates:</b> through the <code>drive.file</code> scope, Cutroom can create, read, update and delete only files and folders that it created itself, in a folder named “Cutroom”. It cannot see or open any other file in your Drive.</li>
   <li><b>Access tokens:</b> Google gives Cutroom a token that lets it keep working with those files after you sign in. It is stored on our server and used only to upload, stream, rename and remove your Cutroom files.</li>
+  <li><b>Your profile and settings:</b> the name, optional role and optional photo you set in your Cutroom profile, your appearance and layout choices, and your notification settings, including an email address for alerts if you add one.</li>
+  <li><b>Notifications:</b> a record of what reviewers did (comments, replies, approvals, change requests and when a link was opened, with the reviewer's name), kept for 90 days so Cutroom can show them to you.</li>
 </ul>
 <h3>From reviewers</h3>
 <ul>
   <li>The name you type when you open a review link, and your email address only if you choose to enter it.</li>
   <li>The comments, replies, drawings and approval decisions you leave, with the time you left them.</li>
   <li>A random identifier stored in your browser so you can edit or delete your own comments.</li>
+  <li>A profile photo, only if you choose to add one. It is shrunk to a small square in your browser before it is uploaded, and shown next to your comments.</li>
 </ul>
 <h3>Technical information</h3>
 <ul>
   <li>Our hosting provider keeps standard server logs, which include IP addresses, browser type and the pages requested, to keep the service running and secure.</li>
-  <li>Cutroom uses only cookies that it needs to work: a sign-in cookie for the owner (30 days), a short-lived cookie that protects the Google sign-in step (10 minutes), and, for password-protected links, a cookie that remembers that you entered the password (7 days). It also saves a few preferences in your browser, such as your reviewer name, player volume and grid layout. There are no analytics, advertising or third-party tracking cookies.</li>
+  <li>Cutroom uses only cookies that it needs to work: a sign-in cookie for the owner (30 days), a short-lived cookie that protects the Google sign-in step (10 minutes), and, for password-protected links, a cookie that remembers that you entered the password (7 days). It also saves a few preferences in your browser, such as your reviewer name, player volume, theme and layout. There are no analytics, advertising or third-party tracking cookies.</li>
 </ul>
 
 <h2>How we use Google user data</h2>
@@ -224,7 +227,8 @@ export function privacyPage() {
   <li>to store the files you upload in your own Google Drive, inside the Cutroom folder;</li>
   <li>to stream or download those files to you, and to reviewers who have a review link that you created;</li>
   <li>to rename, organise and remove those files when you do so in Cutroom (removed files go to your Drive's trash, where Google keeps them for 30 days);</li>
-  <li>to confirm your identity when you sign in.</li>
+  <li>to confirm your identity when you sign in;</li>
+  <li>to copy your Google profile photo into your Cutroom profile, only when you choose to.</li>
 </ul>
 <p>We do not use Google user data for advertising, we do not sell it, we do not use it to train artificial intelligence or machine-learning models, and no person at Cutroom reads it unless you ask us to for support, it is needed for security, or the law requires it.</p>
 <p><b>Limited Use.</b> Cutroom's use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
@@ -232,7 +236,7 @@ export function privacyPage() {
 <h2>Where data is stored</h2>
 <ul>
   <li><b>Your media files</b> stay in your Google Drive. Cutroom streams them through its server when someone watches them, and does not keep copies.</li>
-  <li><b>Project information</b>, such as project and file names, the Drive IDs of your files, small preview thumbnails, comments, review links and settings, is stored in Cutroom's database on our server.</li>
+  <li><b>Project information</b>, such as project and file names, the Drive IDs of your files, small preview thumbnails, comments, profile photos, notifications, review links and settings, is stored in Cutroom's database on our server.</li>
   <li>The server is hosted by Render (render.com) in the United States. All traffic is encrypted with HTTPS.</li>
 </ul>
 
@@ -240,16 +244,16 @@ export function privacyPage() {
 <p>We don't sell, rent or trade personal information. Information is shared only:</p>
 <ul>
   <li>with reviewers, who see the files, comments and reviewer names inside the review link the owner sends them;</li>
-  <li>with service providers that run Cutroom on our behalf: Google (sign-in and Drive storage) and Render (hosting);</li>
+  <li>with service providers that run Cutroom on our behalf: Google (sign-in and Drive storage), Render (hosting) and, only if the owner turns on email alerts, Resend (resend.com), which delivers those emails. An alert email contains the reviewer's name, what they did, the file name and up to 300 characters of the comment, and is sent only to the owner's chosen address;</li>
   <li>if the law requires it, or to protect the safety and security of our users and the service.</li>
 </ul>
 
 <h2>How long we keep data</h2>
-<p>We keep project information until the owner deletes it in Cutroom. Deleting a project, file or comment in Cutroom removes it from our database, and moves the matching files to your Drive's trash. Server logs are kept for a limited time by our hosting provider.</p>
+<p>We keep project information until the owner deletes it in Cutroom. Notifications are deleted automatically after 90 days, and a profile photo is deleted as soon as you remove it. Deleting a project, file or comment in Cutroom removes it from our database, and moves the matching files to your Drive's trash. Server logs are kept for a limited time by our hosting provider.</p>
 
 <h2>Your choices and rights</h2>
 <ul>
-  <li>You can delete projects, files, comments and review links at any time in Cutroom.</li>
+  <li>You can delete projects, files, comments and review links at any time in Cutroom, remove your profile photo, and turn email alerts off.</li>
   <li>You can remove Cutroom's access to your Google account at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Your files remain in your Drive.</li>
   <li>Reviewers can ask the owner, or contact ${contactLink()}, to correct or delete their comments and name.</li>
   <li>Depending on where you live, you may have the right to access, correct, export or delete your personal data, or to object to how we use it. Contact us and we'll respond within 30 days.</li>

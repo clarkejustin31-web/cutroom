@@ -22,6 +22,10 @@ export const config = {
   operatorName: (env.OPERATOR_NAME || '').trim(),
   // Shown publicly, so it never falls back to the owner's sign-in address.
   supportEmail: (env.SUPPORT_EMAIL || '').trim(),
+  // Email alerts go through Resend (resend.com). Without a key the bell still works.
+  resendApiKey: (env.RESEND_API_KEY || '').trim(),
+  // Until a domain is verified in Resend, its test sender only delivers to the Resend account's own address.
+  mailFrom: (env.MAIL_FROM || 'Cutroom <onboarding@resend.dev>').trim(),
   adminPassword: env.ADMIN_PASSWORD || '',
   sessionSecret: env.SESSION_SECRET || '',
   storageLimitGb: Number(env.STORAGE_LIMIT_GB || 500),
@@ -35,6 +39,7 @@ export const config = {
   googleTokenUrl: env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token',
   googleAuthUrl: env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth',
   googleUserinfoUrl: env.GOOGLE_USERINFO_URL || 'https://openidconnect.googleapis.com/v1/userinfo',
+  resendApiUrl: env.RESEND_API_URL || 'https://api.resend.com',
 };
 
 config.secureCookies = config.publicUrl.startsWith('https://');

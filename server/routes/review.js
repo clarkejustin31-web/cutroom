@@ -2,7 +2,9 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { q } from '../db.js';
-import { shareUnlocked, unlockShare, verifyPassword, rateLimit } from '../auth.js';
+import { shareUnlocked, unlockShare, verifyPassword, rateLimit, ownerFromReq } from '../auth.js';
+import { notify, notifyView } from '../notify.js';
+import { decodeAvatar, setReviewerAvatar, reviewerProfile, reviewerAvatarUrl } from '../avatars.js';
 import { httpError, newId, cleanName } from '../util.js';
 import {
   getProject, getFolder, getAsset, getVersion, getComment, folderChain, listAssets, listFolders,
@@ -26,6 +28,14 @@ function requireUnlocked(req, res, next) {
 const reviewerHash = (req) => {
   const k = String(req.headers['x-reviewer-key'] || '');
   return k.length >= 16 ? crypto.createHash('sha256').update(k).digest('base64url') : null;
+};
+// The name a reviewer typed, sent URI-encoded because headers can't carry other scripts.
+const headerName = (req) => {
+  try {
+    return cleanName(decodeURIComponent(String(req.headers['x-reviewer-name'] || '')), '').slice(0, 80) || null;
+  } catch {
+    return null;
+  }
 };
 
 function folderInScope(share, folderId) {
@@ -91,7 +101,11 @@ review.use(loadShare);
 
 review.get('/', (req, res) => {
   const unlocked = shareUnlocked(req, req.share);
-  if (unlocked) q.run('UPDATE shares SET views = views + 1, last_viewed_at = ? WHERE id = ?', Date.now(), req.share.id);
+  // The owner checking their own link is not a client visit.
+  if (unlocked && !ownerFromReq(req)) {
+    q.run('UPDATE shares SET views = views + 1, last_viewed_at = ? WHERE id = ?', Date.now(), req.share.id);
+    notifyView(req.share, reviewerHash(req), headerName(req));
+  }
   res.json({ share: shareInfo(req.share, unlocked) });
 });
 
@@ -104,6 +118,27 @@ review.post('/unlock', async (req, res) => {
 });
 
 review.use(requireUnlocked);
+
+// A reviewer's optional photo. It belongs to the private key in their browser, so it
+// follows them across links in that browser and shows next to their comments.
+review.get('/me', (req, res) => {
+  const key = reviewerHash(req);
+  const p = reviewerProfile(key);
+  res.json({ avatar: p ? reviewerAvatarUrl(p.id, p.updated_at) : null });
+});
+review.put('/me/avatar', (req, res) => {
+  const key = reviewerHash(req);
+  if (!key) throw httpError(400, 'Missing reviewer key');
+  rateLimit(`ravatar:${req.ip}`, 20, 10 * 60 * 1000);
+  setReviewerAvatar(key, decodeAvatar(req.body.image));
+  const p = reviewerProfile(key);
+  res.json({ avatar: reviewerAvatarUrl(p.id, p.updated_at) });
+});
+review.delete('/me/avatar', (req, res) => {
+  const key = reviewerHash(req);
+  if (key) setReviewerAvatar(key, null);
+  res.json({ avatar: null });
+});
 
 review.get('/contents', (req, res) => {
   const s = req.share;
@@ -168,6 +203,8 @@ review.post('/versions/:vid/comments', (req, res) => {
     id, v.id, parentId, who.name, who.email, who.key, s.id, c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, t, t
   );
   touchAsset(v.asset_id);
+  const a = getAsset(v.asset_id);
+  notify({ kind: parentId ? 'reply' : 'comment', actor: who.name, actorKey: who.key, projectId: a.project_id, assetId: a.id, versionId: v.id, commentId: id, shareId: s.id, body: c.body });
   res.json({ id });
 });
 
@@ -216,5 +253,6 @@ review.post('/assets/:id/status', (req, res) => {
     newId(), vid, who.name, who.email, who.key, s.id, DECISIONS[status], t, t
   );
   touchAsset(a.id);
+  notify({ kind: status, actor: who.name, actorKey: who.key, projectId: a.project_id, assetId: a.id, versionId: vid, shareId: s.id });
   res.json({ status });
 });

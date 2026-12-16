@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { html, api, useStore, route, navigate, toastError } from '../lib.js';
+import { html, api, useStore, route, navigate, toast, toastError, prefs, setPrefs, squareImage, pickImage } from '../lib.js';
 import { Icon } from '../icons.js';
 import { Spinner, EmptyState, openDialog, ModalHeader, Avatar } from '../components/ui.js';
 import { AssetGrid, sortItems } from '../components/Browser.js';
@@ -23,25 +23,50 @@ const getMe = () => {
   }
 };
 
-function NameForm({ close, me }) {
+function NameForm({ close, me, photoApi }) {
   const [name, setName] = useState(me?.name || '');
   const [email, setEmail] = useState(me?.email || '');
+  const [avatar, setAvatar] = useState(me?.avatar || null);
+  const [busy, setBusy] = useState(false);
+  const photo = async (remove) => {
+    setBusy(true);
+    try {
+      if (remove) setAvatar((await photoApi('/me/avatar', { method: 'DELETE' })).avatar);
+      else {
+        const file = await pickImage();
+        if (file) setAvatar((await photoApi('/me/avatar', { method: 'PUT', body: { image: await squareImage(file) } })).avatar);
+      }
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
   return html`<form onSubmit=${(e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const v = { name: name.trim().slice(0, 80), email: email.trim().slice(0, 200) };
+    const v = { name: name.trim().slice(0, 80), email: email.trim().slice(0, 200), avatar };
     localStorage.setItem('cutroom_reviewer', JSON.stringify(v));
     close(v);
   }}>
     <div class="modal-body">
       <p class="muted-text">Your name appears next to your comments so the editor knows who said what.</p>
+      ${photoApi &&
+      html`<div class="profile-photo small">
+        <${Avatar} name=${name || '?'} src=${avatar} size=${56} />
+        <div class="profile-photo-actions">
+          <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => photo(false)}><${Icon} name="upload" size=${14} />${avatar ? 'Change photo' : 'Add a photo'}</button>
+          ${avatar && html`<button type="button" class="btn btn-sm btn-ghost-danger" disabled=${busy} onClick=${() => photo(true)}>Remove</button>`}
+          <p class="muted-text small">Optional. Shown next to your comments.</p>
+        </div>
+      </div>`}
       <label class="field"><span>Your name</span><input autofocus value=${name} maxlength="80" placeholder="e.g. Priya Shah" onInput=${(e) => setName(e.target.value)} /></label>
       <label class="field"><span>Email <em>(optional)</em></span><input type="email" value=${email} maxlength="200" placeholder="you@example.com" onInput=${(e) => setEmail(e.target.value)} /></label>
     </div>
     <div class="modal-foot"><button type="button" class="btn" onClick=${() => close(null)}>Cancel</button><button class="btn btn-primary" disabled=${!name.trim()}>Continue</button></div>
   </form>`;
 }
-const askName = (me) => openDialog((close) => html`<${ModalHeader} title=${me ? 'Change your name' : 'Before you comment'} close=${close} /><${NameForm} close=${close} me=${me} />`);
+const askName = (me, photoApi) => openDialog((close) => html`<${ModalHeader} title=${me ? 'Your name and photo' : 'Before you comment'} close=${close} /><${NameForm} close=${close} me=${me} photoApi=${photoApi} />`);
 
 export function ReviewApp({ token }) {
   const r = useStore(route);
@@ -50,9 +75,24 @@ export function ReviewApp({ token }) {
   const [me, setMe] = useState(getMe());
 
   const loadShare = () =>
-    api(`/api/r/${token}`)
+    api(`/api/r/${token}`, { headers: { 'x-reviewer-key': reviewerKey(), ...(getMe()?.name ? { 'x-reviewer-name': encodeURIComponent(getMe().name) } : {}) } })
       .then((d) => setShare(d.share))
       .catch(setError);
+  // Photo calls go through the link, so only people with the link can add one.
+  const photoApi = (path, opts = {}) => api(`/api/r/${token}${path}`, { ...opts, headers: { 'x-reviewer-key': reviewerKey() } });
+  useEffect(() => {
+    if (!share || share.needPassword) return;
+    photoApi('/me')
+      .then((r) => {
+        const cur = getMe();
+        if (cur && cur.avatar !== r.avatar) {
+          const v = { ...cur, avatar: r.avatar };
+          localStorage.setItem('cutroom_reviewer', JSON.stringify(v));
+          setMe(v);
+        }
+      })
+      .catch(() => {});
+  }, [share?.needPassword, !!share]);
   useEffect(() => {
     loadShare();
   }, [token]);
@@ -74,7 +114,7 @@ export function ReviewApp({ token }) {
     const ensureIdentity = async () => {
       const cur = getMe();
       if (cur?.name) return cur;
-      const v = await askName(null);
+      const v = await askName(null, photoApi);
       if (v) setMe(v);
       return v;
     };
@@ -118,11 +158,19 @@ export function ReviewApp({ token }) {
 
   return html`<div class="review-shell">
     <${ReviewHeader} share=${share} me=${me} onMe=${async () => {
-      const v = await askName(getMe());
+      const v = await askName(getMe(), share && !share.needPassword ? photoApi : null);
       if (v) setMe(v);
     }} />
     <div class="review-main">${page}</div>
   </div>`;
+}
+
+function ThemeToggle() {
+  const p = useStore(prefs);
+  const dark = document.documentElement.dataset.theme !== 'light';
+  return html`<button class="icon-btn" onClick=${() => setPrefs({ theme: dark ? 'light' : 'dark' })} title=${dark ? 'Light mode' : 'Dark mode'} aria-label=${dark ? 'Switch to light mode' : 'Switch to dark mode'} data-theme-pref=${p.theme}>
+    <${Icon} name=${dark ? 'sun' : 'moon'} size=${17} />
+  </button>`;
 }
 
 function ReviewHeader({ share, me, onMe }) {
@@ -130,8 +178,9 @@ function ReviewHeader({ share, me, onMe }) {
     <div class="rh-left"><img src="/favicon.svg" alt="" width="22" height="22" /><span class="rh-title">${share ? share.title : 'Cutroom'}</span>${share && share.title !== share.projectName && html`<span class="muted-text small">${share.projectName}</span>`}</div>
     ${share &&
     html`<div class="rh-right">
+      <${ThemeToggle} />
       ${me?.name
-        ? html`<button class="me-chip" onClick=${onMe} title="Change your name"><${Avatar} name=${me.name} size=${22} /><span>${me.name}</span></button>`
+        ? html`<button class="me-chip" onClick=${onMe} title="Your name and photo"><${Avatar} name=${me.name} src=${me.avatar} size=${22} /><span>${me.name}</span></button>`
         : share.allowComments && html`<button class="btn btn-sm btn-quiet" onClick=${onMe}>Add your name</button>`}
     </div>`}
   </header>`;

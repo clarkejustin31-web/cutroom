@@ -169,3 +169,152 @@ export async function copyText(text) {
   }
   toast('Link copied', 'success');
 }
+
+// ---------- appearance & layout preferences ----------
+// Kept in this browser for an instant start, and on the server (owner only) so they follow you.
+export const ACCENTS = ['#6c5cff', '#3a86ff', '#14b8a6', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'];
+export const DASH_SECTIONS = {
+  stats: { label: 'Status overview', width: 'full' },
+  activity: { label: 'Notifications', width: 'half' },
+  projects: { label: 'Projects', width: 'half' },
+  feedback: { label: 'Recent feedback', width: 'half' },
+  uploads: { label: 'Latest uploads', width: 'full' },
+};
+export const DEFAULT_PREFS = {
+  theme: 'dark', // dark | light | system
+  accent: ACCENTS[0],
+  dashboard: { order: ['stats', 'activity', 'projects', 'feedback', 'uploads'], hidden: [] },
+  sidebar: { collapsed: false, sort: 'name', pinned: [] },
+  files: { view: 'grid', size: 'm' },
+};
+const HEX = /^#[0-9a-f]{6}$/i;
+const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
+function normalizePrefs(p) {
+  p = p && typeof p === 'object' ? p : {};
+  const D = DEFAULT_PREFS;
+  const keys = Object.keys(DASH_SECTIONS);
+  const order = (Array.isArray(p.dashboard?.order) ? p.dashboard.order : []).filter((k) => keys.includes(k));
+  const legacySize = localStorage.getItem('cutroom_gridsize');
+  return {
+    theme: pick(p.theme, ['dark', 'light', 'system'], D.theme),
+    accent: HEX.test(p.accent) ? p.accent.toLowerCase() : D.accent,
+    dashboard: {
+      order: [...new Set([...order, ...D.dashboard.order])],
+      hidden: (Array.isArray(p.dashboard?.hidden) ? p.dashboard.hidden : []).filter((k) => keys.includes(k)),
+    },
+    sidebar: {
+      collapsed: p.sidebar?.collapsed === true,
+      sort: pick(p.sidebar?.sort, ['name', 'recent', 'created'], D.sidebar.sort),
+      pinned: (Array.isArray(p.sidebar?.pinned) ? p.sidebar.pinned : []).filter((x) => typeof x === 'string').slice(0, 50),
+    },
+    files: {
+      view: pick(p.files?.view, ['grid', 'list'], D.files.view),
+      size: pick(p.files?.size || legacySize, ['s', 'm', 'l'], D.files.size),
+    },
+  };
+}
+function loadLocalPrefs() {
+  try {
+    return normalizePrefs(JSON.parse(localStorage.getItem('cutroom_prefs')));
+  } catch {
+    return normalizePrefs(null);
+  }
+}
+export const prefs = createStore(loadLocalPrefs());
+
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const mix = (rgb, to, t) => '#' + rgb.map((c, i) => Math.round(c + (to[i] - c) * t).toString(16).padStart(2, '0')).join('');
+const luminance = ([r, g, b]) => {
+  const f = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+};
+let systemQuery = null;
+export function applyAppearance(p = prefs.get()) {
+  const root = document.documentElement;
+  systemQuery ||= matchMedia('(prefers-color-scheme: light)');
+  root.dataset.theme = p.theme === 'system' ? (systemQuery.matches ? 'light' : 'dark') : p.theme;
+  const rgb = hexRgb(p.accent);
+  const light = root.dataset.theme === 'light';
+  root.style.setProperty('--accent', p.accent);
+  root.style.setProperty('--accent-hi', mix(rgb, light ? [0, 0, 0] : [255, 255, 255], 0.14));
+  root.style.setProperty('--accent-soft', `rgba(${rgb.join(', ')}, ${light ? 0.12 : 0.16})`);
+  // Dark text on light accents (yellow, lime), white text on everything else.
+  root.style.setProperty('--on-accent', luminance(rgb) > 0.45 ? '#111116' : '#ffffff');
+}
+if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => prefs.get().theme === 'system' && applyAppearance());
+
+let syncTimer = null;
+let syncToServer = false;
+/** Change preferences. Saved here at once and, for the owner, on the server shortly after. */
+export function setPrefs(update) {
+  const cur = prefs.get();
+  const next = normalizePrefs(typeof update === 'function' ? update(cur) : { ...cur, ...update });
+  localStorage.setItem('cutroom_prefs', JSON.stringify(next));
+  prefs.set(next);
+  applyAppearance(next);
+  if (syncToServer) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => api('/api/prefs', { method: 'PUT', body: prefs.get() }).catch(() => {}), 600);
+  }
+}
+/** Owner signed in: the server's copy wins; if the server has none (new or reset), keep this browser's. */
+export function adoptServerPrefs(server) {
+  syncToServer = true;
+  if (server) {
+    const next = normalizePrefs(server);
+    localStorage.setItem('cutroom_prefs', JSON.stringify(next));
+    prefs.set(next);
+    applyAppearance(next);
+  } else if (localStorage.getItem('cutroom_prefs')) {
+    api('/api/prefs', { method: 'PUT', body: prefs.get() }).catch(() => {});
+  }
+}
+
+// ---------- the signed-in owner's name and photo, shared by every page ----------
+export const me = createStore({ name: '', avatar: null });
+
+// ---------- profile photos ----------
+/** Read an image file, crop it to a centred square and shrink it to 256 px. Returns a data: URL. */
+export async function squareImage(file, size = 256) {
+  if (!/^image\//.test(file?.type || '')) throw new Error('Choose an image file (JPEG, PNG, WebP or HEIC your browser can open)');
+  if (file.size > 25 * 1024 * 1024) throw new Error('That image is larger than 25 MB');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("Your browser can't open that image. Try a JPEG or PNG."));
+      i.src = url;
+    });
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = Object.assign(document.createElement('canvas'), { width: size, height: size });
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+    let out = c.toDataURL('image/webp', 0.85);
+    if (!out.startsWith('data:image/webp')) out = c.toDataURL('image/jpeg', 0.86); // Safari can't encode WebP
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+export function pickImage() {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    input.onchange = () => resolve(input.files[0] || null);
+    input.click();
+  });
+}
+
+/** True while a CSS media query matches, e.g. useMedia('(max-width: 1000px)'). */
+export function useMedia(query) {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const f = () => setOn(m.matches);
+    m.addEventListener('change', f);
+    f();
+    return () => m.removeEventListener('change', f);
+  }, [query]);
+  return on;
+}

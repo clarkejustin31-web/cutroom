@@ -115,6 +115,8 @@ Browsers can play **H.264 / H.265 MP4 or MOV**, WebM, and most images and audio.
 | `OWNER_EMAIL` | — | The only Google account allowed to sign in |
 | `OPERATOR_NAME` | — | Your name or studio name, shown on the public home page, Privacy Policy and Terms |
 | `SUPPORT_EMAIL` | — | Contact address shown publicly on those pages (Google verification needs one) |
+| `RESEND_API_KEY` | — | Turns on email alerts (Settings → Notifications), sent through [Resend](https://resend.com). The in-app bell works without it |
+| `MAIL_FROM` | `Cutroom <onboarding@resend.dev>` | Sender for alert emails. Resend's test sender only delivers to your own Resend account's address until you verify a domain |
 | `STORAGE_LIMIT_GB` | `500` | Cutroom's storage cap (also editable in Settings) |
 | `DRIVE_FOLDER_NAME` | `Cutroom` | Name of the top folder in your Drive |
 | `DATA_DIR` | `./data` | Where the database is kept |

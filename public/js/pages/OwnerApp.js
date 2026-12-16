@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { html, api, useStore, route, navigate, toast, toastError, fmtBytes, cls, STATUSES, timeAgo, fullDate } from '../lib.js';
+import { html, api, useStore, route, navigate, toast, toastError, fmtBytes, cls, STATUSES, timeAgo, fullDate, prefs, setPrefs, me, DASH_SECTIONS, useMedia } from '../lib.js';
 import { Icon } from '../icons.js';
-import { openMenu, promptDialog, confirmDialog, Spinner, EmptyState, Avatar, StatusPill, kindIcon } from '../components/ui.js';
+import { openMenu, promptDialog, confirmDialog, Spinner, EmptyState, Avatar, StatusPill, kindIcon, openDialog, ModalHeader } from '../components/ui.js';
 import { AssetGrid, sortItems, SORT_LABELS, useFileDrop } from '../components/Browser.js';
 import { ReviewPlayer } from '../components/Player.js';
 import { ComparePage } from '../components/Compare.js';
 import { UploadTray } from '../components/UploadTray.js';
-import { openShareDialog, openLinksManager, pickFolder, openVersionManager, openSettings } from '../components/Dialogs.js';
+import { openShareDialog, openLinksManager, pickFolder, openVersionManager } from '../components/Dialogs.js';
+import { Bell, NotificationsPage, NotificationsPanel, setUnread } from '../components/Notifications.js';
+import { SettingsPage, DashboardLayoutEditor } from './Settings.js';
 import { queueUploads, onUploaded } from '../uploader.js';
+import { uploadItems, pickFolderFromComputer } from '../folderUpload.js';
 
 const overviewStore = { listeners: new Set(), data: null };
 async function refreshOverview() {
@@ -40,6 +43,8 @@ const assetHref = (id, vid) => `/a/${id}${vid ? `?v=${vid}` : ''}`;
 
 export function OwnerApp({ session }) {
   const r = useStore(route);
+  const narrow = useMedia('(max-width: 1000px)');
+  const collapsed = useStore(prefs).sidebar.collapsed || narrow;
   useEffect(() => onUploaded(() => refreshOverview()), []);
   useEffect(() => {
     const t = setInterval(() => document.visibilityState === 'visible' && refreshOverview(), 30000);
@@ -54,9 +59,15 @@ export function OwnerApp({ session }) {
     page = html`<${ComparePage} adapter=${ownerAdapter(session)} assetId=${m[1]} a=${r.query.get('a')} b=${r.query.get('b')} />`;
   } else {
     m = r.path.match(/^\/p\/([\w-]+)$/);
-    return html`<div class="layout">
+    const set = r.path.match(/^\/settings(?:\/([\w-]+))?$/);
+    let main;
+    if (m) main = html`<${ProjectView} key=${m[1]} projectId=${m[1]} folderId=${r.query.get('f')} />`;
+    else if (set) main = html`<${SettingsPage} tab=${set[1]} session=${session} onChanged=${refreshOverview} />`;
+    else if (r.path === '/notifications') main = html`<${NotificationsPage} />`;
+    else main = html`<${Home} />`;
+    return html`<div class=${cls('layout', collapsed && 'side-collapsed')}>
       <${Sidebar} projectId=${m?.[1]} session=${session} />
-      <main class="main">${m ? html`<${ProjectView} key=${m[1]} projectId=${m[1]} folderId=${r.query.get('f')} />` : html`<${Home} />`}</main>
+      <main class="main">${main}</main>
       <${UploadTray} assetHref=${assetHref} />
     </div>`;
   }
@@ -64,50 +75,98 @@ export function OwnerApp({ session }) {
 }
 
 // ---------------- sidebar ----------------
+const SORTERS = {
+  name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+  recent: (a, b) => b.updatedAt - a.updatedAt,
+  created: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+};
+const setSidebar = (v) => setPrefs((cur) => ({ ...cur, sidebar: { ...cur.sidebar, ...(typeof v === 'function' ? v(cur.sidebar) : v) } }));
+const togglePin = (id) => setSidebar((sb) => ({ pinned: sb.pinned.includes(id) ? sb.pinned.filter((x) => x !== id) : [...sb.pinned, id] }));
+
 function Sidebar({ projectId, session }) {
   const ov = useOverview();
-  const newProject = async () => {
-    const name = await promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. Smith Wedding 2026', confirmLabel: 'Create project' });
-    if (!name) return;
-    try {
-      const { id } = await api('/api/projects', { method: 'POST', body: { name } });
-      await refreshOverview();
-      navigate(`/p/${id}`);
-    } catch (e) {
-      toastError(e);
-    }
-  };
+  const p = useStore(prefs);
+  const who = useStore(me);
+  useEffect(() => {
+    if (ov) setUnread(ov.notificationsUnread || 0);
+  }, [ov]);
+  const narrow = useMedia('(max-width: 1000px)');
+  const collapsed = p.sidebar.collapsed || narrow;
+  const pinned = new Set(p.sidebar.pinned);
+  const projects = ov ? [...ov.projects].sort((a, b) => pinned.has(b.id) - pinned.has(a.id) || SORTERS[p.sidebar.sort](a, b)) : [];
   const st = ov?.storage;
   const pct = st ? Math.min(100, ((st.used + st.reserved) / st.limit) * 100) : 0;
   const logout = async () => {
     await api('/auth/logout', { method: 'POST' });
     location.href = '/';
   };
-  return html`<aside class="sidebar">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" />Cutroom</a>
+  const projectMenu = (e, proj) => {
+    e.preventDefault();
+    openMenu(e.currentTarget, [
+      { label: pinned.has(proj.id) ? 'Unpin' : 'Pin to top', icon: 'pin', onClick: () => togglePin(proj.id) },
+      { label: 'Open', icon: 'folder', onClick: () => navigate(`/p/${proj.id}`) },
+      { label: 'Share', icon: 'link', onClick: () => openShareDialog({ projectId: proj.id, scope: 'project', id: null, name: proj.name }) },
+    ], { x: e.clientX, y: e.clientY });
+  };
+  const sortMenu = (e) =>
+    openMenu(e.currentTarget, [
+      { header: 'Order projects by' },
+      ...[['name', 'Name'], ['recent', 'Recent activity'], ['created', 'Newest first']].map(([k, l]) => ({ label: l, checked: p.sidebar.sort === k, onClick: () => setSidebar({ sort: k }) })),
+      { divider: true },
+      { label: 'Right-click a project to pin it', disabled: true },
+    ], { align: 'right' });
+  const accountMenu = (e) =>
+    openMenu(e.currentTarget, [
+      session.ownerEmail && { header: session.ownerEmail },
+      { label: 'Profile', icon: 'user', onClick: () => navigate('/settings/profile') },
+      { label: 'Appearance & layout', icon: 'palette', onClick: () => navigate('/settings/appearance') },
+      { label: 'Notifications', icon: 'bell', onClick: () => navigate('/settings/notifications') },
+      { label: 'Storage', icon: 'drive', onClick: () => navigate('/settings/storage') },
+      { divider: true },
+      { label: 'Sign out', icon: 'logout', onClick: logout },
+    ], { align: collapsed ? 'left' : 'right' });
+
+  return html`<aside class=${cls('sidebar', collapsed && 'collapsed')}>
+    <div class="side-top">
+      <a class="brand" href="/" title="Home"><img src="/favicon.svg" alt="" width="26" height="26" /><span class="brand-name">Cutroom</span></a>
+      <${Bell} />
+    </div>
     <div class="side-section">
-      <div class="side-head"><span>Projects</span><button class="icon-btn sm" onClick=${newProject} title="New project" aria-label="New project"><${Icon} name="plus" size=${16} /></button></div>
+      <div class="side-head">
+        <span class="side-head-label">Projects</span>
+        <span class="side-head-actions">
+          <button class="icon-btn sm side-hide-c" onClick=${sortMenu} title="Order projects" aria-label="Order projects"><${Icon} name="list" size=${15} /></button>
+          <button class="icon-btn sm" onClick=${createProject} title="New project" aria-label="New project"><${Icon} name="plus" size=${16} /></button>
+        </span>
+      </div>
       <nav class="side-list">
         ${!ov && html`<div class="center-pad"><${Spinner} size=${18} /></div>`}
-        ${ov?.projects.map(
-          (p) => html`<a key=${p.id} href=${`/p/${p.id}`} class=${cls('side-item', p.id === projectId && 'active')}>
-            <span class="side-dot" style=${`background:${projectColor(p.id)}`}></span><span class="side-name">${p.name}</span>
-            ${p.unseen > 0 && html`<span class="count" title=${`${p.unseen} new from reviewers`}>${p.unseen}</span>`}
+        ${projects.map(
+          (proj) => html`<a key=${proj.id} href=${`/p/${proj.id}`} class=${cls('side-item', proj.id === projectId && 'active')} title=${collapsed ? proj.name : undefined}
+            onContextMenu=${(e) => projectMenu(e, proj)}>
+            <span class="side-dot" style=${`background:${projectColor(proj.id)}`}>${collapsed ? proj.name.trim().charAt(0).toUpperCase() : ''}</span>
+            <span class="side-name">${proj.name}</span>
+            ${pinned.has(proj.id) && html`<span class="side-pin" title="Pinned"><${Icon} name="pin" size=${12} /></span>`}
+            ${proj.unseen > 0 && html`<span class="count" title=${`${proj.unseen} new from reviewers`}>${proj.unseen}</span>`}
           </a>`
         )}
-        ${ov && !ov.projects.length && html`<button class="side-empty" onClick=${newProject}><${Icon} name="plus" size=${15} />Create your first project</button>`}
+        ${ov && !ov.projects.length && html`<button class="side-empty" onClick=${createProject}><${Icon} name="plus" size=${15} /><span class="side-name">Create your first project</span></button>`}
       </nav>
     </div>
     <div class="side-foot">
       ${st &&
-      html`<div class="storage" title="Your Cutroom storage allowance">
+      html`<div class="storage side-hide-c" title="Your Cutroom storage allowance">
         <div class="storage-row"><span>Storage</span><span>${fmtBytes(st.used + st.reserved)} / ${fmtBytes(st.limit)}</span></div>
         <div class="meter"><div style=${`width:${pct}%`} class=${pct > 90 ? 'hot' : ''}></div></div>
       </div>`}
-      <div class="side-actions">
-        <button class="side-btn" onClick=${() => openSettings(refreshOverview)}><${Icon} name="settings" size=${16} />Settings</button>
-        <button class="side-btn" onClick=${logout} title=${session.ownerEmail || ''}><${Icon} name="logout" size=${16} />Sign out</button>
-      </div>
+      <button class="side-me" onClick=${accountMenu} aria-label="Account and settings" title=${collapsed ? who.name : undefined}>
+        <${Avatar} name=${who.name || session.ownerName} src=${who.avatar} size=${30} />
+        <span class="side-me-text"><b>${who.name || session.ownerName}</b><small>${who.title || 'Profile & settings'}</small></span>
+        <span class="side-hide-c"><${Icon} name="settings" size=${16} /></span>
+      </button>
+      <button class="side-btn side-collapse" onClick=${() => setSidebar({ collapsed: !collapsed })} title=${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+        <${Icon} name="sidebar" size=${16} /><span class="side-name">Collapse</span>
+      </button>
     </div>
   </aside>`;
 }
@@ -130,9 +189,37 @@ const greeting = () => {
   return h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 };
 
+// Shortcuts from a project row on the dashboard.
+function projectQuickMenu(e, p) {
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(
+    e.currentTarget,
+    [
+      { label: 'Open project', icon: 'folder', onClick: () => navigate(`/p/${p.id}`) },
+      { label: 'New folder…', icon: 'folderPlus', onClick: async () => {
+          const name = await promptDialog({ title: `New folder in “${p.name}”`, label: 'Folder name', confirmLabel: 'Create' });
+          if (!name) return;
+          try {
+            await api('/api/folders', { method: 'POST', body: { projectId: p.id, name } });
+            toast(`Folder “${name}” created`, 'success');
+            refreshOverview();
+          } catch (err) {
+            toastError(err);
+          }
+        } },
+      { label: 'Upload files…', icon: 'upload', onClick: async () => queueUploads(await pickFiles(), { projectId: p.id }) },
+      { label: 'Upload a folder…', icon: 'folder', onClick: async () => uploadItems(await pickFolderFromComputer(), { projectId: p.id }) },
+    ],
+    { align: 'right' }
+  );
+}
+
 // ---------------- home: dashboard ----------------
 function Home() {
   const ov = useOverview();
+  const layout = useStore(prefs).dashboard;
+  const who = useStore(me);
   const [d, setD] = useState(null);
   const load = () => api('/api/dashboard').then(setD).catch((e) => e.status === 401 && location.reload());
   useEffect(() => {
@@ -160,29 +247,20 @@ function Home() {
     { label: 'Needs review', value: sc.needs_review || 0, icon: 'eye', color: '#4f8cff' },
     { label: 'Approved', value: sc.approved || 0, icon: 'checkCircle', color: '#29c76f' },
   ];
-  const first = (d.ownerName || '').split(' ')[0];
+  const first = (who.name || d.ownerName || '').split(' ')[0];
   const projects = [...ov.projects].sort((a, b) => (b.unseen > 0) - (a.unseen > 0) || b.updatedAt - a.updatedAt);
 
-  return html`<div class="project dash">
-    <div class="topbar">
-      <div class="dash-title">
-        <h1>${greeting()}${first && first !== 'Owner' ? `, ${first}` : ''}</h1>
-        <p>${d.activeLinks ? `${d.activeLinks} active review link${d.activeLinks === 1 ? '' : 's'} · ${d.linkViews} view${d.linkViews === 1 ? '' : 's'}` : 'No active review links yet'}</p>
-      </div>
-      <div class="topbar-actions"><button class="btn btn-primary" onClick=${createProject}><${Icon} name="plus" size=${16} />New project</button></div>
-    </div>
-    <div class="content dash-body">
-      <section class="dash-stats">
+  const section = {
+    stats: () => html`<section class="dash-stats" key="stats">
         ${tiles.map(
           (t) => html`<div class=${cls('stat', t.accent && 'stat-hot')} style=${t.color ? `--c:${t.color}` : ''} title=${t.hint || ''}>
             <div class="stat-icon"><${Icon} name=${t.icon} size=${18} /></div>
             <div><div class="stat-value">${t.value}</div><div class="stat-label">${t.label}</div></div>
           </div>`
         )}
-      </section>
-
-      <div class="dash-cols">
-        <section class="dash-panel">
+      </section>`,
+    activity: () => html`<${NotificationsPanel} key="activity" />`,
+    feedback: () => html`<section class="dash-panel" key="feedback">
           <div class="dash-head"><h2>Recent feedback</h2></div>
           ${!d.comments.length &&
           html`<div class="dash-empty"><${Icon} name="link" size=${20} /><p>No feedback yet. Open a project, choose <b>Share</b>, and send your client the link.</p></div>`}
@@ -190,7 +268,7 @@ function Home() {
             ${d.comments.map(
               (c) => html`<li key=${c.id}>
                 <a class=${cls('feed-item', !c.seen && 'unread')} href=${assetHref(c.assetId, c.versionId)}>
-                  <${Avatar} name=${c.author} size=${30} />
+                  <${Avatar} name=${c.author} src=${c.authorAvatar} size=${30} />
                   <div class="feed-main">
                     <div class="feed-top">
                       <b>${c.author}</b>
@@ -207,9 +285,8 @@ function Home() {
               </li>`
             )}
           </ul>
-        </section>
-
-        <section class="dash-panel">
+        </section>`,
+    projects: () => html`<section class="dash-panel" key="projects">
           <div class="dash-head"><h2>Projects</h2><span class="muted-text">${projects.length}</span></div>
           <ul class="proj-list">
             ${projects.map(
@@ -217,15 +294,15 @@ function Home() {
                 <span class="proj-swatch" style=${`background:${projectColor(p.id)}`}></span>
                 <span class="proj-name">${p.name}</span>
                 ${p.unseen > 0 && html`<span class="count" title=${`${p.unseen} new from reviewers`}>${p.unseen}</span>`}
+                <button class="icon-btn sm proj-more" aria-label=${`Options for ${p.name}`} onClick=${(e) => projectQuickMenu(e, p)}><${Icon} name="more" size=${16} /></button>
                 <span class="proj-meta">${p.assetCount} file${p.assetCount === 1 ? '' : 's'} · ${fmtBytes(p.size)} · ${timeAgo(p.updatedAt)}</span>
               </a></li>`
             )}
           </ul>
-        </section>
-      </div>
-
-      ${d.uploads.length > 0 &&
-      html`<section class="dash-panel dash-uploads">
+        </section>`,
+    uploads: () =>
+      d.uploads.length > 0 &&
+      html`<section class="dash-panel dash-uploads" key="uploads">
         <div class="dash-head"><h2>Latest uploads</h2></div>
         <div class="grid grid-s">
           ${d.uploads.map(
@@ -242,10 +319,42 @@ function Home() {
             </a>`
           )}
         </div>
-      </section>`}
+      </section>`,
+  };
+
+  // Lay out the sections in the owner's order; two half-width sections in a row share it.
+  const visible = layout.order.filter((k) => !layout.hidden.includes(k)).map((k) => [k, section[k]()]).filter(([, el]) => el);
+  const rows = [];
+  for (let i = 0; i < visible.length; i++) {
+    const [k, el] = visible[i];
+    const next = visible[i + 1];
+    if (DASH_SECTIONS[k].width === 'half' && next && DASH_SECTIONS[next[0]].width === 'half') {
+      rows.push(html`<div class="dash-cols" key=${k + next[0]}>${el}${next[1]}</div>`);
+      i++;
+    } else rows.push(el);
+  }
+
+  return html`<div class="project dash">
+    <div class="topbar">
+      <div class="dash-title">
+        <h1>${greeting()}${first && first !== 'Owner' ? `, ${first}` : ''}</h1>
+        <p>${d.activeLinks ? `${d.activeLinks} active review link${d.activeLinks === 1 ? '' : 's'} · ${d.linkViews} view${d.linkViews === 1 ? '' : 's'}` : 'No active review links yet'}</p>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-quiet btn-sm" onClick=${customizeDashboard} title="Choose and reorder the sections on this page"><${Icon} name="grid" size=${15} />Customize</button>
+        <button class="btn btn-primary" onClick=${createProject}><${Icon} name="plus" size=${16} />New project</button>
+      </div>
+    </div>
+    <div class="content dash-body">
+      ${rows.length ? rows : html`<div class="dash-empty"><p>Every section is hidden.</p><button class="btn btn-sm" onClick=${customizeDashboard}>Customize</button></div>`}
     </div>
   </div>`;
 }
+
+const customizeDashboard = () =>
+  openDialog((close) => html`<${ModalHeader} title="Customize home" close=${close} />
+    <div class="modal-body"><${DashboardLayoutEditor} /></div>
+    <div class="modal-foot"><a class="btn btn-quiet" href="/settings/appearance" onClick=${() => close()}>More layout options</a><button class="btn btn-primary" onClick=${() => close()}>Done</button></div>`);
 
 // ---------------- project browser ----------------
 function ProjectView({ projectId, folderId }) {
@@ -253,7 +362,8 @@ function ProjectView({ projectId, folderId }) {
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState(() => localStorage.getItem('cutroom_gridsort') || 'newest');
-  const [size, setSize] = useState(() => localStorage.getItem('cutroom_gridsize') || 'm');
+  const files = useStore(prefs).files;
+  const setFiles = (v) => setPrefs((cur) => ({ ...cur, files: { ...cur.files, ...v } }));
   const reqRef = useRef(0);
 
   const load = async () => {
@@ -287,7 +397,12 @@ function ProjectView({ projectId, folderId }) {
     if (!files?.length) return;
     queueUploads(files, { projectId, folderId: opts.folderId !== undefined ? opts.folderId : folderId, assetId: opts.assetId || null });
   };
-  const [dropActive, dropProps] = useFileDrop((files) => upload(files));
+  // Files and whole folders (subfolders are recreated) dropped or picked from the computer.
+  const uploadTree = async (items, fid = folderId) => {
+    await uploadItems(items, { projectId, folderId: fid });
+    load();
+  };
+  const [dropActive, dropProps] = useFileDrop(async (read) => uploadTree(await read()));
 
   if (error) return html`<div class="page-center"><${EmptyState} icon="alert" title="Couldn't open this project"><p>${error.message}</p><a class="btn" href="/">Go home</a></${EmptyState}></div>`;
   if (!data) return html`<div class="page-center"><${Spinner} size=${28} /></div>`;
@@ -305,7 +420,7 @@ function ProjectView({ projectId, folderId }) {
   };
 
   const dnd = {
-    onFilesToFolder: (files, fid) => upload(files, { folderId: fid }),
+    onFilesToFolder: async (read, fid) => uploadTree(await read(), fid),
     onFilesToAsset: (files, a) => {
       upload(files, { assetId: a.id });
       toast(`Uploading as a new version of “${a.name}”`);
@@ -423,14 +538,25 @@ function ProjectView({ projectId, folderId }) {
               ...Object.entries(SORT_LABELS).map(([k, l]) => ({ label: l, checked: sort === k, onClick: () => (localStorage.setItem('cutroom_gridsort', k), setSort(k)) })),
               { divider: true },
               { header: 'Card size' },
-              ...[['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([k, l]) => ({ label: l, checked: size === k, onClick: () => (localStorage.setItem('cutroom_gridsize', k), setSize(k)) })),
+              ...[['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([k, l]) => ({ label: l, checked: files.view === 'grid' && files.size === k, onClick: () => setFiles({ view: 'grid', size: k }) })),
             ],
             { align: 'right' }
           )}>${SORT_LABELS[sort]}<${Icon} name="chevDown" size=${14} /></button>
+        <div class="segmented seg-icons" role="radiogroup" aria-label="Show files as">
+          <button role="radio" aria-checked=${files.view === 'grid'} class=${cls(files.view === 'grid' && 'on')} onClick=${() => setFiles({ view: 'grid' })} title="Grid"><${Icon} name="grid" size=${15} /></button>
+          <button role="radio" aria-checked=${files.view === 'list'} class=${cls(files.view === 'list' && 'on')} onClick=${() => setFiles({ view: 'list' })} title="List"><${Icon} name="list" size=${15} /></button>
+        </div>
         <button class="btn btn-sm" onClick=${() => openLinksManager(projectId, project.name)} title="Review links for this project"><${Icon} name="link" size=${15} />Links</button>
         <button class="btn btn-sm" onClick=${() => openShareDialog(folderId ? { projectId, scope: 'folder', id: folderId, name: current.name } : { projectId, scope: 'project', id: null, name: project.name })}>Share</button>
-        <button class="icon-btn" onClick=${newFolder} title="New folder" aria-label="New folder"><${Icon} name="folderPlus" size=${19} /></button>
-        <button class="btn btn-primary btn-sm" onClick=${async () => upload(await pickFiles())}><${Icon} name="upload" size=${15} />Upload</button>
+        <button class="btn btn-sm" onClick=${newFolder}><${Icon} name="folderPlus" size=${15} />New folder</button>
+        <div class="btn-group">
+          <button class="btn btn-primary btn-sm" onClick=${async () => upload(await pickFiles())}><${Icon} name="upload" size=${15} />Upload</button>
+          <button class="btn btn-primary btn-sm btn-caret" aria-label="More upload options" onClick=${(e) =>
+            openMenu(e.currentTarget, [
+              { label: 'Upload files…', icon: 'file', onClick: async () => upload(await pickFiles()) },
+              { label: 'Upload a folder…', icon: 'folder', onClick: async () => uploadTree(await pickFolderFromComputer()) },
+            ], { align: 'right' })}><${Icon} name="chevDown" size=${14} /></button>
+        </div>
       </div>
     </div>
     <div class="content">
@@ -439,10 +565,10 @@ function ProjectView({ projectId, folderId }) {
           ? html`<p class="muted-text center-pad">Nothing matches “${query}”.</p>`
           : html`<button class="dropzone" onClick=${async () => upload(await pickFiles())}>
               <${Icon} name="upload" size=${34} />
-              <h3>Drop videos here to upload</h3>
-              <p>or click to choose files. Drop a file onto an existing card to add it as a new version.</p>
+              <h3>Drop videos or whole folders here</h3>
+              <p>or click to choose files. Folders keep their subfolders. Drop a file onto an existing card to add it as a new version.</p>
             </button>`
-        : html`<${AssetGrid} folders=${folders} assets=${assets} size=${size} folderHref=${(id) => `/p/${projectId}?f=${id}`} assetHref=${(id) => assetHref(id)}
+        : html`<${AssetGrid} folders=${folders} assets=${assets} size=${files.view === 'list' ? 'list' : files.size} folderHref=${(id) => `/p/${projectId}?f=${id}`} assetHref=${(id) => assetHref(id)}
             dnd=${dnd} assetMenu=${assetMenu} folderMenu=${folderMenu} />`}
     </div>
     ${dropActive && html`<div class="drop-banner"><${Icon} name="upload" size=${18} /><span>Drop to upload to <b>${current.name}</b>, or onto a card to add a new version</span></div>`}
@@ -483,7 +609,7 @@ function ownerAdapter(session) {
     setStatus: (aid, status) => api(`/api/assets/${aid}`, { method: 'PATCH', body: { status } }),
     statusMenu: (anchor, current, pick) => openMenu(anchor, STATUSES.map((s) => ({ label: s.label, color: s.color, checked: s.id === current, onClick: () => pick(s.id) })), { align: 'right' }),
     setFps: (vid, fps) => api(`/api/versions/${vid}`, { method: 'PATCH', body: { fps } }),
-    identity: () => session.ownerName,
+    identity: () => me.get().name || session.ownerName,
     ensureIdentity: async () => true,
     assetHref,
     compareHref: (aid, a, b) => `/compare/${aid}?a=${a}&b=${b}`,

@@ -114,6 +114,33 @@ CREATE TABLE IF NOT EXISTS uploads (
   status TEXT NOT NULL DEFAULT 'pending',
   created_at INTEGER NOT NULL
 );
+
+-- A reviewer's optional photo, tied to the private key kept in their browser.
+CREATE TABLE IF NOT EXISTS reviewer_profiles (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  avatar_type TEXT,
+  avatar BLOB,
+  updated_at INTEGER NOT NULL
+);
+
+-- What reviewers did, for the owner's notification bell and email alerts.
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,             -- comment | reply | approved | changes | view
+  actor TEXT,
+  actor_key TEXT,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  asset_id TEXT REFERENCES assets(id) ON DELETE CASCADE,
+  version_id TEXT,
+  comment_id TEXT,
+  share_id TEXT,
+  body TEXT,
+  created_at INTEGER NOT NULL,
+  read_at INTEGER,
+  emailed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS notifications_created ON notifications(created_at);
 `);
 
 const cache = new Map();

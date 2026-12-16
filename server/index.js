@@ -21,6 +21,8 @@ const { HttpError } = await import('./util.js');
 const { ownerFromReq } = await import('./auth.js');
 const { homePage, privacyPage, termsPage, pageCsp } = await import('./pages.js');
 const { authErrorMessage } = await import('./routes/authRoutes.js');
+const { ownerAvatar, reviewerAvatar } = await import('./avatars.js');
+const { startEmailQueue } = await import('./notify.js');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pub = path.join(root, 'public');
@@ -108,6 +110,15 @@ app.get('/', (req, res, next) => {
   if (config.storage !== 'drive' || ownerFromReq(req)) return next();
   sendPage(res, homePage({ authError: authErrorMessage(req.query.authError) }));
 });
+// Profile photos. Checked to be real JPEG/PNG/WebP when saved; served so they can't run as pages.
+const sendAvatar = (res, img) => {
+  if (!img) return res.status(404).end();
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.type(img.type).send(img.buf);
+};
+app.get('/avatar/owner', (req, res) => sendAvatar(res, ownerAvatar()));
+app.get('/avatar/r/:id', (req, res) => sendAvatar(res, reviewerAvatar(String(req.params.id))));
 app.use(authRoutes);
 app.use('/api/uploads', uploads);
 app.use('/api/r/:token', review);
@@ -119,7 +130,7 @@ app.use('/vendor/preact-hooks', express.static(path.join(mods, 'preact/hooks/dis
 app.use('/vendor/htm', express.static(path.join(mods, 'htm/dist'), { maxAge: '7d' }));
 app.use(express.static(pub, { index: false, maxAge: 0 }));
 
-app.get(/^\/(?!api\/|auth\/|media\/|thumb\/|filmstrip\/|vendor\/).*/, (req, res) => {
+app.get(/^\/(?!api\/|auth\/|media\/|thumb\/|filmstrip\/|vendor\/|avatar\/).*/, (req, res) => {
   res.set('Content-Security-Policy', csp);
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(indexHtml);
@@ -146,6 +157,7 @@ if (config.storage === 'local' && !config.adminPassword) {
 
 cleanupStaleUploads();
 setInterval(cleanupStaleUploads, 6 * 3600 * 1000).unref();
+startEmailQueue();
 
 app.listen(config.port, () => {
   console.log(`Cutroom is running on ${config.publicUrl} (port ${config.port}, storage: ${config.storage === 'drive' ? 'Google Drive' : 'local disk at ' + config.dataDir})`);

@@ -3,6 +3,7 @@ import { q, getSetting } from './db.js';
 import { signedUrl } from './auth.js';
 import { storage } from './storage/index.js';
 import { GB, httpError } from './util.js';
+import { ownerAvatarUrl, reviewerAvatarUrl } from './avatars.js';
 
 export const STATUSES = ['none', 'in_progress', 'needs_review', 'changes', 'approved'];
 
@@ -150,13 +151,20 @@ export function versionOut(v, { download = false, share = null } = {}) {
 }
 
 export function commentList(versionId, { forOwner = false, reviewerHash = null } = {}) {
-  return q.all('SELECT * FROM comments WHERE version_id = ? ORDER BY created_at', versionId).map((c) => ({
+  const ownerPhoto = ownerAvatarUrl();
+  return q.all(
+    `SELECT c.*, rp.id AS avatar_id, rp.updated_at AS avatar_at FROM comments c
+       LEFT JOIN reviewer_profiles rp ON rp.key_hash = c.author_key AND rp.avatar IS NOT NULL AND c.is_owner = 0
+      WHERE c.version_id = ? ORDER BY c.created_at`,
+    versionId
+  ).map((c) => ({
     id: c.id,
     versionId: c.version_id,
     parentId: c.parent_id,
     kind: c.kind,
     authorName: c.author_name,
     authorEmail: forOwner ? c.author_email : undefined,
+    authorAvatar: c.is_owner ? ownerPhoto : reviewerAvatarUrl(c.avatar_id, c.avatar_at),
     isOwner: !!c.is_owner,
     body: c.body,
     timeIn: c.time_in,

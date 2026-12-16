@@ -108,7 +108,7 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
 
   return html`<div id=${'c-' + c.id} class=${cls('comment', selected && 'selected', c.completed && 'completed')} onClick=${(e) => !e.target.closest('button,textarea,a') && onSelect()}>
     <div class="c-head">
-      <${Avatar} name=${c.authorName} owner=${c.isOwner} />
+      <${Avatar} name=${c.authorName} owner=${c.isOwner} src=${c.authorAvatar} />
       <div class="c-who">
         <span class="c-name">${c.authorName}${c.isOwner && html`<span class="badge">${isOwnerApp ? 'You' : 'Editor'}</span>`}</span>
         <span class="c-time" title=${fullDate(c.createdAt)}>${timeAgo(c.createdAt)}${c.updatedAt - c.createdAt > 2000 ? ' · edited' : ''}</span>
@@ -135,7 +135,7 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
     html`<div class="replies">
       ${replies.map(
         (r) => html`<div class="reply" key=${r.id}>
-          <${Avatar} name=${r.authorName} size=${20} owner=${r.isOwner} />
+          <${Avatar} name=${r.authorName} size=${20} owner=${r.isOwner} src=${r.authorAvatar} />
           <div class="reply-main">
             <div><span class="c-name">${r.authorName}</span> <span class="c-time">${timeAgo(r.createdAt)}</span>
               ${(r.mine || isOwnerApp) && html`<button class="link-btn" onClick=${() => remove(r)}>Delete</button>`}</div>

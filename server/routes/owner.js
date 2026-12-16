@@ -10,6 +10,10 @@ import {
   touchAsset, storageSummary, storageLimit, assetCardById,
 } from '../model.js';
 import { exportComments } from '../export.js';
+import { decodeAvatar, setOwnerAvatar, ownerAvatarUrl, useGooglePhoto, reviewerAvatarUrl } from '../avatars.js';
+import {
+  listNotifications, markRead, unreadCount, notifyPrefs, setNotifyPrefs, emailStatus, sendTestEmail,
+} from '../notify.js';
 
 export const owner = express.Router();
 owner.use(requireOwner);
@@ -26,8 +30,9 @@ owner.get('/overview', (req, res) => {
         WHERE a.project_id = p.id AND c.seen = 0 AND c.is_owner = 0) AS unseen
     FROM projects p ORDER BY p.name COLLATE NOCASE`);
   res.json({
-    projects: projects.map((p) => ({ id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, updatedAt: p.updated_at })),
+    projects: projects.map((p) => ({ id: p.id, name: p.name, assetCount: p.asset_count, size: p.size, unseen: p.unseen, createdAt: p.created_at, updatedAt: p.updated_at })),
     storage: storageSummary(),
+    notificationsUnread: unreadCount(),
   });
 });
 
@@ -37,8 +42,10 @@ owner.get('/dashboard', (req, res) => {
   for (const r of q.all('SELECT status, COUNT(*) AS n FROM assets GROUP BY status')) statusCounts[r.status] = r.n;
   const comments = q.all(`
     SELECT c.id, c.kind, c.author_name, c.body, c.created_at, c.time_in, c.seen,
-      v.id AS version_id, v.position, a.id AS asset_id, a.name AS asset_name, p.id AS project_id, p.name AS project_name
+      v.id AS version_id, v.position, a.id AS asset_id, a.name AS asset_name, p.id AS project_id, p.name AS project_name,
+      rp.id AS avatar_id, rp.updated_at AS avatar_at
     FROM comments c JOIN versions v ON v.id = c.version_id JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id
+      LEFT JOIN reviewer_profiles rp ON rp.key_hash = c.author_key AND rp.avatar IS NOT NULL
     WHERE c.is_owner = 0
     ORDER BY c.created_at DESC LIMIT 12`);
   const uploads = q.all(`
@@ -56,7 +63,7 @@ owner.get('/dashboard', (req, res) => {
     activeLinks: links.n,
     linkViews: links.views,
     comments: comments.map((c) => ({
-      id: c.id, kind: c.kind, author: c.author_name, body: String(c.body).slice(0, 280), createdAt: c.created_at, timeIn: c.time_in, seen: !!c.seen,
+      id: c.id, kind: c.kind, author: c.author_name, authorAvatar: reviewerAvatarUrl(c.avatar_id, c.avatar_at), body: String(c.body).slice(0, 280), createdAt: c.created_at, timeIn: c.time_in, seen: !!c.seen,
       versionId: c.version_id, version: c.position, assetId: c.asset_id, assetName: c.asset_name, projectId: c.project_id, projectName: c.project_name,
     })),
     uploads: uploads.map((u) => ({
@@ -121,6 +128,42 @@ owner.post('/folders', (req, res) => {
   const id = newId();
   q.run('INSERT INTO folders(id, project_id, parent_id, name, created_at) VALUES(?, ?, ?, ?, ?)', id, p.id, parentId, cleanName(req.body.name, 'New folder'), Date.now());
   res.json({ id });
+});
+
+// Recreate a folder tree from the computer (folder upload). Each path is a list of
+// folder names below parentId; folders that already exist with the same name are reused.
+// Returns { folders: { "A/B": id, ... } }.
+owner.post('/folders/tree', (req, res) => {
+  const p = getProject(req.body.projectId);
+  const rootId = req.body.parentId || null;
+  if (rootId && getFolder(rootId).project_id !== p.id) throw httpError(400, 'Parent folder is in another project');
+  const paths = Array.isArray(req.body.paths) ? req.body.paths.slice(0, 2000) : [];
+  const out = {};
+  tx(() => {
+    for (const raw of paths) {
+      if (!Array.isArray(raw) || !raw.length || raw.length > 20) continue;
+      let parentId = rootId;
+      const names = [];
+      for (const part of raw) {
+        const name = cleanName(String(part), '').slice(0, 200);
+        if (!name) break;
+        names.push(name);
+        const key = names.join('/');
+        if (out[key]) {
+          parentId = out[key];
+          continue;
+        }
+        const existing = q.get(
+          'SELECT id FROM folders WHERE project_id = ? AND parent_id IS ? AND name = ? ORDER BY created_at LIMIT 1',
+          p.id, parentId, name
+        );
+        const id = existing?.id || newId();
+        if (!existing) q.run('INSERT INTO folders(id, project_id, parent_id, name, created_at) VALUES(?, ?, ?, ?, ?)', id, p.id, parentId, name, Date.now());
+        out[key] = parentId = id;
+      }
+    }
+  });
+  res.json({ folders: out });
 });
 
 owner.patch('/folders/:id', (req, res) => {
@@ -431,4 +474,54 @@ owner.patch('/settings', (req, res) => {
   }
   if (b.ownerName !== undefined) setSetting('owner_name', cleanName(b.ownerName, 'Owner').slice(0, 80));
   res.json({ ok: true });
+});
+
+// ---------------- profile ----------------
+const profileOut = (req) => ({
+  name: ownerName(),
+  title: getSetting('owner_title') || '',
+  email: getSetting('owner_email') || req.owner.email || null,
+  avatar: ownerAvatarUrl(),
+  hasGooglePhoto: !!getSetting('owner_google_picture'),
+});
+owner.get('/profile', (req, res) => res.json(profileOut(req)));
+owner.patch('/profile', (req, res) => {
+  if (req.body.name !== undefined) setSetting('owner_name', cleanName(req.body.name, 'Owner').slice(0, 80));
+  if (req.body.title !== undefined) setSetting('owner_title', cleanName(req.body.title, '').slice(0, 80) || null);
+  res.json(profileOut(req));
+});
+owner.put('/profile/avatar', (req, res) => {
+  setOwnerAvatar(decodeAvatar(req.body.image));
+  res.json(profileOut(req));
+});
+owner.post('/profile/avatar/google', async (req, res) => {
+  await useGooglePhoto();
+  res.json(profileOut(req));
+});
+owner.delete('/profile/avatar', (req, res) => {
+  setOwnerAvatar(null);
+  res.json(profileOut(req));
+});
+
+// ---------------- layout & appearance (saved so they follow you to other browsers) ----------------
+owner.put('/prefs', (req, res) => {
+  const p = req.body;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) throw httpError(400, 'Invalid preferences');
+  const json = JSON.stringify(p);
+  if (json.length > 8000) throw httpError(413, 'Preferences are too large');
+  setSetting('ui_prefs', json);
+  res.json({ ok: true });
+});
+
+// ---------------- notifications ----------------
+owner.get('/notifications', (req, res) => res.json(listNotifications({ limit: Number(req.query.limit) || 50 })));
+owner.post('/notifications/read', (req, res) => {
+  markRead({ ids: req.body.ids, all: req.body.all === true });
+  res.json({ unread: unreadCount() });
+});
+owner.get('/notifications/settings', (req, res) => res.json({ prefs: notifyPrefs(), email: emailStatus() }));
+owner.patch('/notifications/settings', (req, res) => res.json({ prefs: setNotifyPrefs(req.body || {}), email: emailStatus() }));
+owner.post('/notifications/test-email', async (req, res) => {
+  const to = await sendTestEmail();
+  res.json({ to });
 });
