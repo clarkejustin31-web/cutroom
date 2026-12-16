@@ -160,8 +160,10 @@ export function Overlays() {
 }
 
 // ---------------- small pieces ----------------
-export function Avatar({ name, size = 26, owner }) {
-  return html`<span class=${cls('avatar', owner && 'avatar-owner')} style=${`width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px;background:${colorFor(name)}`} title=${name}>${initials(name)}</span>`;
+export function Avatar({ name, size = 26, owner, src }) {
+  const box = `width:${size}px;height:${size}px`;
+  if (src) return html`<img class=${cls('avatar avatar-img', owner && 'avatar-owner')} src=${src} alt="" style=${box} title=${name} loading="lazy" />`;
+  return html`<span class=${cls('avatar', owner && 'avatar-owner')} style=${`${box};font-size:${Math.round(size * 0.4)}px;background:${colorFor(name)}`} title=${name}>${initials(name)}</span>`;
 }
 
 export function StatusPill({ status, onClick, small }) {

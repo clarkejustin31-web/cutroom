@@ -2,6 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { html, fmtBytes, fmtDuration, timeAgo, cls } from '../lib.js';
 import { Icon } from '../icons.js';
 import { StatusPill, kindIcon } from './ui.js';
+import { captureDrop } from '../folderUpload.js';
 
 // Shared across cards: the asset currently being dragged inside the grid.
 let draggingAsset = null;
@@ -9,7 +10,8 @@ const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 
 /**
  * Grid of folders and assets.
- * dnd (owner only): { onFilesToFolder(files, folderId), onFilesToAsset(files, asset), onStack(sourceId, target), onMoveToFolder(assetId, folderId) }
+ * dnd (owner only): { onFilesToFolder(read, folderId), onFilesToAsset(files, asset), onStack(sourceId, target), onMoveToFolder(assetId, folderId) }
+ * `read` comes from captureDrop(): call it to get [{ file, dirs }], including dropped folders.
  */
 export function AssetGrid({ folders, assets, folderHref, assetHref, dnd, assetMenu, folderMenu, size = 'm', showVersions = true }) {
   return html`<div class=${'grid grid-' + size}>
@@ -57,7 +59,7 @@ function FolderCard({ f, href, dnd, menu }) {
     e.preventDefault();
     e.stopPropagation();
     reset();
-    if (hasFiles(e)) dnd.onFilesToFolder(e.dataTransfer.files, f.id);
+    if (hasFiles(e)) dnd.onFilesToFolder(captureDrop(e.dataTransfer), f.id);
     else if (draggingAsset) dnd.onMoveToFolder(draggingAsset.id, f.id);
   };
   return html`<a class=${cls('card folder-card', over && 'drop-over')} href=${href} ...${dropProps} onDrop=${dnd ? onDrop : undefined}
@@ -137,7 +139,7 @@ export function sortItems(list, sort) {
 }
 export const SORT_LABELS = { newest: 'Date added', updated: 'Last activity', name: 'Name', oldest: 'Oldest first' };
 
-/** Whole-area drop zone for files from the desktop. */
+/** Whole-area drop zone for files and folders from the desktop. onDrop gets a reader from captureDrop(). */
 export function useFileDrop(onFiles) {
   const [active, setActive] = useState(false);
   const depth = useRef(0);
@@ -166,7 +168,7 @@ export function useFileDrop(onFiles) {
             e.preventDefault();
             depth.current = 0;
             setActive(false);
-            onFiles(e.dataTransfer.files);
+            onFiles(captureDrop(e.dataTransfer));
           },
         }
       : {},

@@ -2,7 +2,9 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { q } from '../db.js';
-import { shareUnlocked, unlockShare, verifyPassword, rateLimit } from '../auth.js';
+import { shareUnlocked, unlockShare, verifyPassword, rateLimit, ownerFromReq } from '../auth.js';
+import { notify, notifyView } from '../notify.js';
+import { decodeAvatar, setReviewerAvatar, reviewerProfile, reviewerAvatarUrl } from '../avatars.js';
 import { httpError, newId, cleanName } from '../util.js';
 import {
   getProject, getFolder, getAsset, getVersion, getComment, folderChain, listAssets, listFolders,
@@ -26,6 +28,14 @@ function requireUnlocked(req, res, next) {
 const reviewerHash = (req) => {
   const k = String(req.headers['x-reviewer-key'] || '');
   return k.length >= 16 ? crypto.createHash('sha256').update(k).digest('base64url') : null;
+};
+// The name a reviewer typed, sent URI-encoded because headers can't carry other scripts.
+const headerName = (req) => {
+  try {
+    return cleanName(decodeURIComponent(String(req.headers['x-reviewer-name'] || '')), '').slice(0, 80) || null;
+  } catch {
+    return null;
+  }
 };
 
 function folderInScope(share, folderId) {
@@ -64,6 +74,10 @@ function reviewCard(s, a) {
 }
 
 function shareInfo(s, unlocked) {
+  // A locked link reveals nothing about what is behind it.
+  if (s.password_hash && !unlocked) {
+    return { name: '', title: 'Protected review', projectName: 'Protected review', scope: s.scope, needPassword: true };
+  }
   const p = getProject(s.project_id);
   let title = p.name;
   if (s.scope === 'folder') title = q.get('SELECT name FROM folders WHERE id = ?', s.target_id)?.name || title;
@@ -87,21 +101,45 @@ review.use(loadShare);
 
 review.get('/', (req, res) => {
   const unlocked = shareUnlocked(req, req.share);
-  if (unlocked) {
+  // The owner checking their own link is not a client visit.
+  if (unlocked && !ownerFromReq(req)) {
     q.run('UPDATE shares SET views = views + 1, last_viewed_at = ? WHERE id = ?', Date.now(), req.share.id);
     touchProject(req.share.project_id); // a client still watching means the project is still in use
+    notifyView(req.share, reviewerHash(req), headerName(req));
   }
   res.json({ share: shareInfo(req.share, unlocked) });
 });
 
-review.post('/unlock', (req, res) => {
+review.post('/unlock', async (req, res) => {
   rateLimit(`unlock:${req.share.id}:${req.ip}`);
-  if (!verifyPassword(String(req.body.password || ''), req.share.password_hash)) throw httpError(403, 'Wrong password');
+  rateLimit(`unlock:${req.share.id}`, 60); // all guesses on this link, from anywhere
+  if (!(await verifyPassword(String(req.body.password || ''), req.share.password_hash))) throw httpError(403, 'Wrong password');
   unlockShare(res, req.share);
   res.json({ share: shareInfo(req.share, true) });
 });
 
 review.use(requireUnlocked);
+
+// A reviewer's optional photo. It belongs to the private key in their browser, so it
+// follows them across links in that browser and shows next to their comments.
+review.get('/me', (req, res) => {
+  const key = reviewerHash(req);
+  const p = reviewerProfile(key);
+  res.json({ avatar: p ? reviewerAvatarUrl(p.id, p.updated_at) : null });
+});
+review.put('/me/avatar', (req, res) => {
+  const key = reviewerHash(req);
+  if (!key) throw httpError(400, 'Missing reviewer key');
+  rateLimit(`ravatar:${req.ip}`, 20, 10 * 60 * 1000);
+  setReviewerAvatar(key, decodeAvatar(req.body.image));
+  const p = reviewerProfile(key);
+  res.json({ avatar: reviewerAvatarUrl(p.id, p.updated_at) });
+});
+review.delete('/me/avatar', (req, res) => {
+  const key = reviewerHash(req);
+  if (key) setReviewerAvatar(key, null);
+  res.json({ avatar: null });
+});
 
 review.get('/contents', (req, res) => {
   const s = req.share;
@@ -122,7 +160,7 @@ review.get('/contents', (req, res) => {
 review.get('/assets/:id', (req, res) => {
   const s = req.share;
   const a = scopedAsset(s, req.params.id);
-  let versions = versionList(a.id, { download: !!s.allow_download });
+  let versions = versionList(a.id, { download: !!s.allow_download, share: s.id });
   if (!s.show_versions) versions = versions.slice(-1).map((v) => ({ ...v, number: 1 }));
   let path = folderChain(a.folder_id);
   if (s.scope === 'folder') path = path.slice(path.findIndex((f) => f.id === s.target_id));
@@ -149,7 +187,9 @@ review.post('/versions/:vid/comments', (req, res) => {
   if (!s.allow_comments) throw httpError(403, 'Comments are turned off for this link');
   const v = scopedVersion(s, req.params.vid);
   const who = reviewer(req);
-  rateLimit(`comment:${s.id}:${req.ip}`, 120, 60 * 1000);
+  rateLimit(`comment:${s.id}:${req.ip}`, 30, 60 * 1000);
+  const n = q.get('SELECT COUNT(*) AS n FROM comments WHERE version_id = ? AND share_id = ?', v.id, s.id).n;
+  if (n >= 1000) throw httpError(429, 'This version has reached the comment limit for this link');
   const parentId = req.body.parentId || null;
   if (parentId) {
     const parent = getComment(parentId);
@@ -164,6 +204,8 @@ review.post('/versions/:vid/comments', (req, res) => {
     id, v.id, parentId, who.name, who.email, who.key, s.id, c.body, c.timeIn, c.timeOut, c.annotation ? JSON.stringify(c.annotation) : null, c.area ? JSON.stringify(c.area) : null, t, t
   );
   touchAsset(v.asset_id);
+  const a = getAsset(v.asset_id);
+  notify({ kind: parentId ? 'reply' : 'comment', actor: who.name, actorKey: who.key, projectId: a.project_id, assetId: a.id, versionId: v.id, commentId: id, shareId: s.id, body: c.body });
   res.json({ id });
 });
 
@@ -172,6 +214,8 @@ function ownComment(req) {
   scopedVersion(req.share, c.version_id);
   const key = reviewerHash(req);
   if (c.is_owner || !key || c.author_key !== key) throw httpError(403, 'You can only change your own comments');
+  if (c.kind !== 'comment') throw httpError(403, 'Approvals and change requests are part of the record and cannot be edited');
+  if (!req.share.allow_comments) throw httpError(403, 'Comments are turned off for this link');
   return c;
 }
 
@@ -185,6 +229,10 @@ review.patch('/comments/:cid', (req, res) => {
 
 review.delete('/comments/:cid', (req, res) => {
   const c = ownComment(req);
+  // Deleting a comment would also delete everyone's replies to it.
+  if (q.get('SELECT 1 FROM comments WHERE parent_id = ? LIMIT 1', c.id)) {
+    throw httpError(409, 'This comment has replies, so it cannot be deleted. You can edit it instead.');
+  }
   q.run('DELETE FROM comments WHERE id = ?', c.id);
   res.json({ ok: true });
 });
@@ -206,5 +254,6 @@ review.post('/assets/:id/status', (req, res) => {
     newId(), vid, who.name, who.email, who.key, s.id, DECISIONS[status], t, t
   );
   touchAsset(a.id);
+  notify({ kind: status, actor: who.name, actorKey: who.key, projectId: a.project_id, assetId: a.id, versionId: vid, shareId: s.id });
   res.json({ status });
 });

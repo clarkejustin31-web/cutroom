@@ -131,7 +131,7 @@ try {
   await step('uploads a video straight from the browser to Drive (resumable, in chunks)', async () => {
     projectId = (await call('/api/projects', { method: 'POST', body: { name: 'Acme Launch' } })).body.id;
     await page.goto(`${A}/p/${projectId}`);
-    await page.waitForSelector('text=Drop videos here');
+    await page.waitForSelector('text=Drop videos or whole folders here');
     const before = appRequests.length;
     await uploadViaUI(page, [clipBig]);
     await page.waitForSelector('.asset-card:has-text("Big_Cut")', { timeout: 90000 });
@@ -374,7 +374,7 @@ try {
   await step('reminds you before auto-deleting an unused project, and Keep restarts the clock', async () => {
     oldId = (await call('/api/projects', { method: 'POST', body: { name: 'Old Job' } })).body.id;
     await page.goto(`${A}/p/${oldId}`);
-    await page.waitForSelector('text=Drop videos here');
+    await page.waitForSelector('text=Drop videos or whole folders here');
     await uploadViaUI(page, [clipB]);
     await page.waitForSelector('.asset-card:has-text("Interview_v2")', { timeout: 60000 });
     oldFolder = proj(oldId).storage_folder_id;
@@ -464,8 +464,10 @@ try {
     fake.state.email = 'intruder@example.com';
     await p2.goto(A);
     await p2.click('text=Sign in with Google');
-    await p2.waitForSelector('.err-box');
-    assert.match(await p2.locator('.err-box').textContent(), /belongs to owner@example\.com/);
+    await p2.waitForSelector('.alert');
+    const msg = await p2.locator('.alert').textContent();
+    assert.match(msg, /can't sign in to this Cutroom/);
+    assert.doesNotMatch(msg, /owner@example\.com/, "the owner's address is not shown to strangers");
     fake.state.email = 'owner@example.com';
     await c2.close();
   });
@@ -487,7 +489,7 @@ try {
     await lp.click('button:has-text("New project")');
     await lp.fill('.modal input', 'Local test');
     await lp.click('.modal button:has-text("Create project")');
-    await lp.waitForSelector('text=Drop videos here');
+    await lp.waitForSelector('text=Drop videos or whole folders here');
     await uploadViaUI(lp, [clipA]);
     await lp.click('.asset-card:has-text("Interview_v1")', { timeout: 60000 });
     await lp.waitForFunction(() => document.querySelector('video')?.readyState >= 2, null, { timeout: 20000 });

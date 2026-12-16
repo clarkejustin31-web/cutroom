@@ -27,7 +27,13 @@ function areaText(json) {
     ? `Box ${pct(a.w)} × ${pct(a.h)} at ${pct(a.x)} from left, ${pct(a.y)} from top`
     : `Pin at ${pct(a.x)} from left, ${pct(a.y)} from top`;
 }
-const csvCell = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+// A leading = + - @ (or tab/return) makes spreadsheet apps run the cell as a formula,
+// so a reviewer's comment could become a live formula. Prefix those with an apostrophe.
+const csvCell = (s) => {
+  let v = String(s ?? '');
+  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  return `"${v.replace(/"/g, '""')}"`;
+};
 
 export function exportComments(version, asset, format, start) {
   const fps = version.fps || 24;

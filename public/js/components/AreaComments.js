@@ -146,7 +146,7 @@ export function AreaComposer({ adapter, version, rect, draft, timed, clock, fps,
 
   return html`<div class="area-pop" style=${`left:${left}px;top:${top}px;width:${w}px`} onClick=${(e) => e.stopPropagation()} onPointerDown=${(e) => e.stopPropagation()}>
     <div class="area-pop-head">
-      <${Icon} name=${isPin(draft) ? 'pin' : 'select'} size=${14} />
+      <${Icon} name=${isPin(draft) ? 'spot' : 'select'} size=${14} />
       <span>${isPin(draft) ? 'Comment on this spot' : 'Comment on this area'}</span>
       ${timed && html`<span class="area-pop-tc">${range ? `${fmtTC(Math.min(rangeIn, t), fps, tcMode)} → ${fmtTC(Math.max(rangeIn, t), fps, tcMode)}` : fmtTC(t, fps, tcMode)}</span>`}
     </div>

@@ -1,13 +1,12 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { html, api, useStore, route } from './lib.js';
+import { html, api, useStore, route, applyAppearance, adoptServerPrefs, me } from './lib.js';
 import { Overlays, Spinner } from './components/ui.js';
 import { OwnerApp } from './pages/OwnerApp.js';
 import { ReviewApp } from './pages/ReviewApp.js';
 import { Icon } from './icons.js';
 
 function Login({ session }) {
-  const err = new URLSearchParams(location.search).get('authError');
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState('');
   return html`<div class="login">
@@ -15,7 +14,6 @@ function Login({ session }) {
       <img src="/favicon.svg" alt="" width="48" height="48" />
       <h1>Cutroom</h1>
       <p class="muted-text">Video review and approval, stored in your Google Drive.</p>
-      ${err && html`<div class="err-box">${err}</div>`}
       ${session.mode === 'drive'
         ? html`<a class="btn btn-primary btn-lg google-btn" href="/auth/google" data-native><${Icon} name="drive" size=${18} />Sign in with Google</a>
           <p class="muted-text small">Cutroom only gets access to the files it creates in a “Cutroom” folder, never the rest of your Drive.</p>`
@@ -42,12 +40,29 @@ function App() {
   const [session, setSession] = useState(null);
   const review = r.path.match(/^\/r\/([\w-]+)/);
   useEffect(() => {
-    if (!review) api('/api/session').then(setSession).catch(() => setSession({ authenticated: false, mode: 'local' }));
+    if (!review)
+      api('/api/session')
+        .then((s) => {
+          if (s.authenticated) {
+            adoptServerPrefs(s.prefs);
+            me.set({ name: s.ownerName, avatar: s.ownerAvatar, title: s.ownerTitle });
+          }
+          setSession(s);
+        })
+        .catch(() => setSession({ authenticated: false, mode: 'local' }));
   }, [!!review]);
   if (review) return html`<${ReviewApp} token=${review[1]} /><${Overlays} />`;
   if (!session) return html`<div class="page-center"><${Spinner} size=${32} /></div>`;
-  if (!session.authenticated) return html`<${Login} session=${session} />`;
+  if (!session.authenticated) {
+    // In Google Drive mode the public home page (served by the server at /) has the sign-in button.
+    if (session.mode === 'drive') {
+      location.replace('/');
+      return html`<div class="page-center"><${Spinner} size=${32} /></div>`;
+    }
+    return html`<${Login} session=${session} />`;
+  }
   return html`<${OwnerApp} session=${session} /><${Overlays} />`;
 }
 
+applyAppearance();
 render(html`<${App} />`, document.getElementById('app'));
