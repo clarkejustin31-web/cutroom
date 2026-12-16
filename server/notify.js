@@ -183,7 +183,7 @@ async function sendEmail({ to, subject, text, html }) {
 function layoutEmail(title, inner, footer) {
   return `<!doctype html><html><body style="margin:0;background:#f4f4f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d1d24">
 <div style="max-width:560px;margin:0 auto;padding:28px 16px">
-<div style="font-weight:700;font-size:17px;margin-bottom:14px;color:#6c5cff">Cutroom</div>
+<div style="font-weight:700;font-size:17px;margin-bottom:14px;color:#2f74e8">Cutroom</div>
 <div style="background:#fff;border:1px solid #e4e4ec;border-radius:12px;padding:20px 22px">
 <h1 style="font-size:18px;margin:0 0 14px">${esc(title)}</h1>${inner}</div>
 <p style="font-size:12px;color:#7a7a8c;margin:16px 4px">${footer}</p></div></body></html>`;
@@ -207,7 +207,7 @@ function digest(list) {
 <div style="font-size:14px"><b>${esc(n.actor)}</b> ${esc(n.verb)} <b>${esc(n.target)}</b>${n.version ? ` <span style="color:#7a7a8c">V${n.version}</span>` : ''}</div>
 ${n.projectName ? `<div style="font-size:12px;color:#7a7a8c;margin-top:2px">${esc(n.projectName)}</div>` : ''}
 ${n.body ? `<div style="font-size:14px;margin-top:8px;padding:8px 12px;background:#f6f6fa;border-radius:8px">${esc(oneLine(n.body).slice(0, 300))}</div>` : ''}
-<a href="${esc(link(n))}" style="display:inline-block;margin-top:8px;font-size:13px;color:#6c5cff">Open in Cutroom</a></div>`
+<a href="${esc(link(n))}" style="display:inline-block;margin-top:8px;font-size:13px;color:#2f74e8">Open in Cutroom</a></div>`
       )
       .join('') + (items.length > shown.length ? `<p style="font-size:13px;color:#7a7a8c">…and ${items.length - shown.length} more.</p>` : ''),
     'You get these emails because email alerts are on in Cutroom: Settings → Notifications.'

@@ -172,7 +172,7 @@ export async function copyText(text) {
 
 // ---------- appearance & layout preferences ----------
 // Kept in this browser for an instant start, and on the server (owner only) so they follow you.
-export const ACCENTS = ['#6c5cff', '#3a86ff', '#14b8a6', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'];
+export const ACCENTS = ['#3a86ff', '#6c5cff', '#14b8a6', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'];
 export const DASH_SECTIONS = {
   stats: { label: 'Status overview', width: 'full' },
   activity: { label: 'Notifications', width: 'half' },
@@ -196,8 +196,10 @@ function normalizePrefs(p) {
   const order = (Array.isArray(p.dashboard?.order) ? p.dashboard.order : []).filter((k) => keys.includes(k));
   const legacySize = localStorage.getItem('cutroom_gridsize');
   return {
+    v: 2,
     theme: pick(p.theme, ['dark', 'light', 'system'], D.theme),
-    accent: HEX.test(p.accent) ? p.accent.toLowerCase() : D.accent,
+    // v2 made blue the default; a saved purple from before then was the old default, not a choice.
+    accent: HEX.test(p.accent) && !(!(p.v >= 2) && p.accent.toLowerCase() === '#6c5cff') ? p.accent.toLowerCase() : D.accent,
     dashboard: {
       order: [...new Set([...order, ...D.dashboard.order])],
       hidden: (Array.isArray(p.dashboard?.hidden) ? p.dashboard.hidden : []).filter((k) => keys.includes(k)),

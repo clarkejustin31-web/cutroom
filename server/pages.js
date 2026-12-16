@@ -47,7 +47,7 @@ const ICONS = {
   drive: '<path d="M8 4h8l6 10-4 6H6l-4-6 6-10z"/><path d="M8 4l6 10h8M2 14h12l-4 6"/>',
 };
 
-function layout({ title, description, body, path = '/' }) {
+function layout({ title, description, body, path = '/', home = false }) {
   const canonical = `${config.publicUrl}${path}`;
   return `<!doctype html>
 <html lang="en">
@@ -61,22 +61,20 @@ function layout({ title, description, body, path = '/' }) {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="${esc(canonical)}">
-<meta name="theme-color" content="#0d0d12">
+<meta name="theme-color" content="#04060b">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/site.css">
 </head>
-<body>
-<header class="site-header">
+<body id="top"${home ? ' class="home"' : ''}>
+${home ? '' : `<header class="site-header">
   <div class="wrap header-row">
     <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"><span>Cutroom</span></a>
     <nav class="site-nav">
-      <a href="/#features">Features</a>
-      <a href="/#how">How it works</a>
-      <a href="/#privacy">Your data</a>
+      <a href="/#about">About</a>
       <a class="nav-signin" href="/auth/google">Sign in</a>
     </nav>
   </div>
-</header>
+</header>`}
 ${body}
 <footer class="site-footer">
   <div class="wrap footer-row">
@@ -94,97 +92,70 @@ ${body}
 }
 
 // ---------------- home ----------------
+// The first screen is only the name, a short tagline and the sign-in button. Everything
+// else (what Cutroom does, how it works, what happens to your data) sits below it, under
+// "About", because Google's reviewers need the home page itself to describe the app.
 export function homePage({ authError } = {}) {
   const features = [
-    ['frame', 'Comments on the exact frame', 'Reviewers pause anywhere and leave a note pinned to that frame, or to a range. Every comment shows SMPTE timecode and jumps the player straight to it.'],
-    ['pen', 'Draw on the picture', 'Arrows, boxes, circles and a pen, in six colours, so “move this a bit left” finally means one thing.'],
-    ['layers', 'Versions and side-by-side compare', 'Stack V1, V2, V3 of a cut on one card, see what changed, and compare any two versions next to each other.'],
-    ['link', 'Review links, no accounts', 'Send a link. Clients enter their name and start reviewing. Add a password, an expiry date, and switch downloads, comments or approvals on and off.'],
-    ['check', 'Approvals you can see at a glance', 'Clients approve or ask for changes in one click. Track every file as In progress, Needs review, Changes requested or Approved, with “new” badges for unread feedback.'],
-    ['export', 'Straight back into your edit', 'Export comments as CSV, plain text, or a marker EDL that drops onto your timeline in DaVinci Resolve.'],
+    ['frame', 'Frame-accurate comments', 'Notes pinned to the exact frame or range, with timecode.'],
+    ['pen', 'Draw on the picture', 'Arrows, boxes, circles and a pen, so “a bit left” means one thing.'],
+    ['layers', 'Versions and compare', 'Stack V1, V2, V3 on one card and compare any two side by side.'],
+    ['link', 'Review links, no accounts', 'Clients open a link and start. Add a password or an expiry date.'],
+    ['check', 'Approvals at a glance', 'Approve or ask for changes in one click, and see where every file stands.'],
+    ['export', 'Back into your edit', 'Export comments as CSV, text, or markers for DaVinci Resolve.'],
   ];
   const steps = [
-    ['Sign in with Google', 'Cutroom creates one folder called “Cutroom” in your Google Drive. That folder is the only place it can see.'],
-    ['Upload your cut', 'Drag in videos, images, audio or PDFs. Large files go up in pieces, straight to your Drive, and resume if your connection drops.'],
-    ['Send a review link', 'Choose what the client can do, add a password if you like, and copy the link.'],
-    ['Get notes, then approval', 'Comments arrive frame by frame. Fix, upload V2 on top, and repeat until it says Approved.'],
+    ['Sign in with Google', 'Cutroom makes one “Cutroom” folder in your Drive. It can only see that folder.'],
+    ['Upload your cut', 'Videos, images, audio or PDFs go straight to your Drive.'],
+    ['Send a review link', 'Choose what the client can do, and copy the link.'],
+    ['Get notes, then approval', 'Fix, upload V2 on top, repeat until it says Approved.'],
   ];
   const body = `<main>
-<section class="hero">
-  <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <p class="eyebrow">Video review and approval</p>
-      <h1>Feedback on every frame. Files that stay in your Drive.</h1>
-      <p class="lead">Cutroom is a private review room for editors and studios. Upload a cut, send your client a link, and get comments pinned to exact frames, drawings and sign-off, without asking anyone to create an account.</p>
-      ${authError ? `<div class="alert" role="alert">${esc(authError)}</div>` : ''}
-      <div class="cta-row">
-        ${googleButton('gsi-lg')}
-        <a class="btn-ghost" href="#how">See how it works</a>
-      </div>
-      <p class="note">Got a review link from your editor? Just open it. You don't need an account or a password unless they set one.</p>
-    </div>
-    <div class="mock" aria-hidden="true">
-      <div class="mock-top"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="mock-title">Brand film — V3</span><span class="pill pill-ok">Approved</span></div>
-      <div class="mock-frame">
-        <div class="mock-sun"></div><div class="mock-hill h1"></div><div class="mock-hill h2"></div>
-        <div class="mock-logo">LOGO</div><div class="mock-draw"></div>
-        <div class="mock-tc">00:00:09:01</div>
-      </div>
-      <div class="mock-timeline"><div class="mock-progress"></div><i class="m1"></i><i class="m2"></i><i class="m3"></i><i class="m4 hot"></i></div>
-      <div class="mock-comments">
-        <div class="mc"><b>Maya</b><span class="tc">00:00:04:12</span><p>Can we hold this shot for two more frames?</p></div>
-        <div class="mc mc-hot"><b>Dev</b><span class="tc">00:00:09:01</span><p>Logo is clipping on the right edge. Circled it.</p></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="features" class="section">
-  <div class="wrap">
-    <h2>Everything a review round needs</h2>
-    <p class="section-lead">Built for the back-and-forth between an editor and the people who sign off on the cut.</p>
-    <div class="feature-grid">
-      ${features.map(([i, t, d]) => `<article class="feature"><div class="feature-icon">${icon(ICONS[i])}</div><h3>${t}</h3><p>${d}</p></article>`).join('\n      ')}
-    </div>
-  </div>
-</section>
-
-<section id="how" class="section section-alt">
-  <div class="wrap">
-    <h2>How it works</h2>
-    <ol class="steps">
-      ${steps.map(([t, d], n) => `<li><span class="step-n">${n + 1}</span><h3>${t}</h3><p>${d}</p></li>`).join('\n      ')}
-    </ol>
-  </div>
-</section>
-
-<section id="privacy" class="section">
-  <div class="wrap privacy-grid">
-    <div>
-      <h2>Your files stay yours</h2>
-      <p class="section-lead">Cutroom stores your media in your own Google Drive and asks Google for the narrowest Drive permission there is.</p>
-      <a class="text-link" href="/privacy">Read the Privacy Policy →</a>
-    </div>
-    <ul class="facts">
-      <li>${icon(ICONS.drive)}<div><b>Only its own folder.</b> Cutroom uses Google's <code>drive.file</code> permission. It can see and change only the files it creates in its “Cutroom” folder, never anything else in your Drive.</div></li>
-      <li>${icon(ICONS.lock)}<div><b>Private by default.</b> Nothing is public. People see a file only through a review link you create, and you can add a password, set an expiry date or switch a link off at any time.</div></li>
-      <li>${icon(ICONS.check)}<div><b>No ads, no tracking.</b> We don't sell or share your data, show ads, use analytics cookies, or use your files to train AI models.</div></li>
-      <li>${icon(ICONS.export)}<div><b>Leave whenever you want.</b> Your files are ordinary files in your Drive. Remove Cutroom's access at any time from your <a href="https://myaccount.google.com/permissions">Google Account permissions</a>.</div></li>
-    </ul>
-  </div>
-</section>
-
-<section class="section cta-band">
-  <div class="wrap cta-band-inner">
-    <h2>Ready for the next review round?</h2>
+<section class="hero-min">
+  <div class="hero-center">
+    <img class="hero-logo" src="/favicon.svg" alt="" width="64" height="64">
+    <h1>Cutroom</h1>
+    <p class="tagline">Video review, simplified.</p>
+    ${authError ? `<div class="alert" role="alert">${esc(authError)}</div>` : ''}
     ${googleButton('gsi-lg')}
+  </div>
+  <nav class="hero-foot" aria-label="More">
+    <a href="#about">About</a><span aria-hidden="true">·</span><a href="/privacy">Privacy</a><span aria-hidden="true">·</span><a href="/terms">Terms</a>
+  </nav>
+</section>
+
+<section id="about" class="about">
+  <div class="wrap about-wrap">
+    <h2>About Cutroom</h2>
+    <p class="about-lead">Cutroom is a private review room for video editors and studios. Upload a cut to your own Google Drive, send your client a link, and get comments pinned to exact frames, drawings and sign-off. Clients don't need an account.</p>
+
+    <div class="mini-grid">
+      ${features.map(([i, t, d]) => `<div class="mini">${icon(ICONS[i])}<div><b>${t}</b><p>${d}</p></div></div>`).join('\n      ')}
+    </div>
+
+    <h3 class="about-h">How it works</h3>
+    <ol class="mini-steps">
+      ${steps.map(([t, d]) => `<li><b>${t}</b><p>${d}</p></li>`).join('\n      ')}
+    </ol>
+
+    <h3 class="about-h">Your files stay yours</h3>
+    <ul class="mini-facts">
+      <li>${icon(ICONS.drive)}<p><b>Only its own folder.</b> Cutroom uses Google's <code>drive.file</code> permission, so it can see only the files it creates in its “Cutroom” folder.</p></li>
+      <li>${icon(ICONS.lock)}<p><b>Private by default.</b> People see a file only through a review link you create. Add a password or switch a link off at any time.</p></li>
+      <li>${icon(ICONS.check)}<p><b>No ads, no tracking.</b> We don't sell your data, use analytics cookies, or train AI on your files.</p></li>
+      <li>${icon(ICONS.export)}<p><b>Leave whenever you want.</b> Your files are ordinary Drive files. Remove access from your <a href="https://myaccount.google.com/permissions">Google Account permissions</a>.</p></li>
+    </ul>
+
+    <p class="about-note">Got a review link from your editor? Just open it. You don't need an account or a password unless they set one.</p>
+    <p class="about-links"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a><a href="#top">Back to top ↑</a></p>
   </div>
 </section>
 </main>`;
   return layout({
-    title: 'Cutroom: video review and approval in your Google Drive',
+    title: 'Cutroom: video review, simplified',
     description: 'Upload a cut, send a review link, and get frame-accurate comments, drawings and approvals. Your files stay in your own Google Drive.',
     body,
+    home: true,
   });
 }
 

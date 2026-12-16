@@ -524,4 +524,4 @@ function Timeline({ clock, duration, fps, tcMode, seek, pause, comments, selecte
   </div>`;
 }
 
-const markerColor = (c) => (c.completed ? '#3a3a46' : c.isOwner ? '#6c5cff' : '#ff8a3d');
+const markerColor = (c) => (c.completed ? '#3a3a46' : c.isOwner ? '#3a86ff' : '#ff8a3d');
