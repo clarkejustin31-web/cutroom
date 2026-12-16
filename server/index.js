@@ -30,6 +30,23 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
+// A live site on its own domain also answers on the host's address (such as
+// *.onrender.com). Send those visitors to the real domain, so sign-in, cookies and
+// review links only ever use it. Local setups (plain http) are left alone.
+const canonicalHost = (() => {
+  try {
+    const u = new URL(config.publicUrl);
+    return u.protocol === 'https:' ? u.host : null;
+  } catch {
+    return null;
+  }
+})();
+app.use((req, res, next) => {
+  if (!canonicalHost || req.path === '/healthz' || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
+  if (String(req.headers.host || '').toLowerCase() === canonicalHost) return next();
+  res.redirect(301, `${config.publicUrl}${req.originalUrl}`);
+});
+
 // The import map is inline, so the Content-Security-Policy allows it by hash.
 const importMap = JSON.stringify({
   imports: {
