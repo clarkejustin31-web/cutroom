@@ -77,6 +77,9 @@ kbd { background: var(--panel3); border: 1px solid var(--border2); border-bottom
 .layout.side-collapsed { grid-template-columns: 64px 1fr; }
 .sidebar { background: var(--chrome); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 18px 18px 14px; font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+/* The Cutroom wordmark: heavy italic. */
+.brand-name, .login-card h1 { font-style: italic; font-weight: 800; letter-spacing: -0.03em; padding-right: 0.06em; }
+.brand-name { font-size: 18px; }
 .side-section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 6px 18px; color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
 .side-list { overflow: auto; padding: 0 8px 8px; }
@@ -131,11 +134,11 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 .grid-l { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .card { position: relative; display: flex; flex-direction: column; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border);
   transition: border-color 0.12s, transform 0.12s; min-width: 0; }
-.card:hover { border-color: #3d3d4a; }
+.card:hover { border-color: #34435f; }
 .card.drop-over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .card.stacked::before, .card.stacked::after { content: ''; position: absolute; left: 8px; right: 8px; top: -6px; height: 12px; border-radius: 8px 8px 0 0;
-  background: #24242f; border: 1px solid #3a3a47; border-bottom: 0; z-index: -1; }
-.card.stacked::after { left: 17px; right: 17px; top: -11px; background: #1c1c25; border-color: #30303c; }
+  background: #18213a; border: 1px solid #2b3853; border-bottom: 0; z-index: -1; }
+.card.stacked::after { left: 17px; right: 17px; top: -11px; background: #121a2e; border-color: #233047; }
 .grid { isolation: isolate; padding-top: 6px; }
 .thumb { position: relative; aspect-ratio: 16 / 9; background: #08080b; border-radius: var(--radius) var(--radius) 0 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -157,7 +160,7 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 .card-menu { position: absolute; right: 6px; bottom: 34px; opacity: 0; }
 .folder-card .card-menu { bottom: 30px; }
 .card:hover .card-menu, .card-menu:focus-visible { opacity: 1; }
-.folder-thumb { background: linear-gradient(160deg, #1d1d28, #121219); }
+.folder-thumb { background: linear-gradient(160deg, #172138, #0d1322); }
 .folder-thumb img { position: absolute; inset: 0; object-fit: cover; opacity: 0.35; filter: blur(1px); }
 .folder-glyph { position: relative; color: color-mix(in srgb, var(--accent) 65%, #fff); }
 
@@ -756,3 +759,37 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 .set-card .unused-days { max-width: 280px; margin: 6px 0 4px; }
 .dash-body > .cleanup-banner { margin: 0; }
 .unused-note a { color: var(--accent-hi); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- picking files for a review link ---------- */
+.share-files { display: flex; align-items: center; gap: 8px; padding: 9px 12px; margin-bottom: 14px; border-radius: 9px; background: var(--accent-soft);
+  color: var(--text); font-size: 13.5px; min-width: 0; }
+.share-files .icon { flex: none; color: var(--accent-hi); }
+.share-files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-check { position: absolute; top: 8px; left: 8px; z-index: 2; width: 24px; height: 24px; padding: 0; border-radius: 7px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; color: var(--on-accent, #fff);
+  background: rgba(4, 7, 14, 0.55); border: 1.5px solid rgba(255, 255, 255, 0.75); backdrop-filter: blur(4px);
+  opacity: 0; transition: opacity 0.12s, background 0.12s, border-color 0.12s; }
+.card:hover .card-check, .grid.selecting .card-check, .card-check:focus-visible, .card-check.on { opacity: 1; }
+.card-check:hover { border-color: #fff; background: rgba(4, 7, 14, 0.75); }
+.card-check.on { background: var(--accent); border-color: var(--accent); }
+.grid.can-select .badge-version { left: 40px; }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.grid.selecting .asset-card { cursor: pointer; }
+.grid-list .card-check { top: 50%; transform: translateY(-50%); width: 22px; height: 22px; }
+.grid-list.can-select .badge-version { left: 36px; }
+.btn.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.project.selecting .content { padding-bottom: 96px; }
+.select-bar { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 10px; border-radius: 14px; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--border2);
+  backdrop-filter: blur(14px); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); white-space: nowrap; max-width: calc(100% - 32px); }
+.select-count { font-weight: 600; padding: 0 6px 0 2px; }
+[data-theme='light'] .card.stacked::before { background: #ececf2; }
+[data-theme='light'] .select-bar { box-shadow: 0 16px 40px rgba(20, 20, 40, 0.18); }
+
+/* ---------- Sign in with Google (light theme, pill, per Google's branding guidelines) ---------- */
+.gsi-btn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; height: 46px; min-width: 240px; padding: 0 24px 0 18px; border-radius: 23px;
+  background: #ffffff; border: 1px solid #747775; color: #1f1f1f; font: 500 15px/1 Roboto, var(--font); white-space: nowrap; margin: 6px 0;
+  box-shadow: 0 0 0 5px rgba(58, 134, 255, 0.12), 0 14px 40px -10px rgba(58, 134, 255, 0.6); transition: background 0.15s, box-shadow 0.2s; }
+.gsi-btn:hover { text-decoration: none; background: #f2f2f2; color: #1f1f1f; }
+.gsi-btn:focus-visible { outline: 3px solid var(--accent-hi); outline-offset: 3px; }
+.gsi-btn .g-logo { width: 20px; height: 20px; flex: none; }

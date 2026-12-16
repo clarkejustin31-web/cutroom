@@ -51,8 +51,13 @@ function assetInScope(share, asset) {
   if (asset.project_id !== share.project_id) return false;
   if (share.scope === 'project') return true;
   if (share.scope === 'asset') return asset.id === share.target_id;
+  if (share.scope === 'assets') return !!q.get('SELECT 1 FROM share_assets WHERE share_id = ? AND asset_id = ?', share.id, asset.id);
+  if (share.scope !== 'folder') return false;
   return !!asset.folder_id && folderInScope(share, asset.folder_id);
 }
+// A link made from selected files: just those files, flat, in the order they were chosen.
+const selectedAssetIds = (share) =>
+  q.all('SELECT asset_id FROM share_assets WHERE share_id = ? ORDER BY position', share.id).map((r) => r.asset_id);
 function scopedAsset(share, id) {
   const a = getAsset(id);
   if (!assetInScope(share, a)) throw httpError(404, 'Asset not found');
@@ -89,6 +94,7 @@ function shareInfo(s, unlocked) {
     scope: s.scope,
     rootFolderId: s.scope === 'folder' ? s.target_id : null,
     assetId: s.scope === 'asset' ? s.target_id : null,
+    fileCount: s.scope === 'assets' ? selectedAssetIds(s).length : null,
     allowDownload: !!s.allow_download,
     allowComments: !!s.allow_comments,
     allowApprove: !!s.allow_approve,
@@ -146,6 +152,9 @@ review.get('/contents', (req, res) => {
   if (s.scope === 'asset') {
     return res.json({ path: [], folders: [], assets: [reviewCard(s, assetCardById(s.target_id))].filter(Boolean) });
   }
+  if (s.scope === 'assets') {
+    return res.json({ path: [], folders: [], assets: selectedAssetIds(s).map((id) => reviewCard(s, assetCardById(id))).filter(Boolean) });
+  }
   const folderId = req.query.folder || (s.scope === 'folder' ? s.target_id : null);
   if (folderId) {
     const f = getFolder(folderId);
@@ -164,7 +173,7 @@ review.get('/assets/:id', (req, res) => {
   if (!s.show_versions) versions = versions.slice(-1).map((v) => ({ ...v, number: 1 }));
   let path = folderChain(a.folder_id);
   if (s.scope === 'folder') path = path.slice(path.findIndex((f) => f.id === s.target_id));
-  if (s.scope === 'asset') path = [];
+  if (s.scope === 'asset' || s.scope === 'assets') path = [];
   res.json({ asset: reviewCard(s, assetCardById(a.id)), versions, path });
 });
 

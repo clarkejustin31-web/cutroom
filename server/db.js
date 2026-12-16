@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY,
   token TEXT NOT NULL UNIQUE,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  scope TEXT NOT NULL,            -- project | folder | asset
+  scope TEXT NOT NULL,            -- project | folder | asset | assets (a hand-picked set, in share_assets)
   target_id TEXT,
   name TEXT NOT NULL,
   password_hash TEXT,
@@ -106,6 +106,15 @@ CREATE TABLE IF NOT EXISTS shares (
   last_viewed_at INTEGER,
   created_at INTEGER NOT NULL
 );
+
+-- The files in a review link made from a selection (scope 'assets'), in the order chosen.
+CREATE TABLE IF NOT EXISTS share_assets (
+  share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (share_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS share_assets_asset ON share_assets(asset_id);
 
 CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,

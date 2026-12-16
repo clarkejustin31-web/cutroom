@@ -36,7 +36,10 @@ function ShareForm({ close, target, existing }) {
         toast('Review link updated', 'success');
         close(true);
       } else {
-        const { share } = await api('/api/shares', { method: 'POST', body: { ...body, projectId: target.projectId, scope: target.scope, targetId: target.id } });
+        const { share } = await api('/api/shares', {
+          method: 'POST',
+          body: { ...body, projectId: target.projectId, scope: target.scope, targetId: target.id, assetIds: target.scope === 'assets' ? target.ids : undefined },
+        });
         setCreated(share);
       }
     } catch (err) {
@@ -55,8 +58,12 @@ function ShareForm({ close, target, existing }) {
     <div class="modal-foot"><a class="btn" href=${created.url} target="_blank" rel="noopener">Open as reviewer</a><button class="btn btn-primary" onClick=${() => close(true)}>Done</button></div>`;
   }
 
+  const picked = !existing && target.scope === 'assets' ? target.names || [] : null;
   return html`<form onSubmit=${submit}>
     <div class="modal-body">
+      ${picked?.length > 0 &&
+      html`<div class="share-files" title=${picked.join('\n')}><${Icon} name="file" size=${15} />
+        <span>${picked.slice(0, 3).join(', ')}${picked.length > 3 ? ` and ${picked.length - 3} more` : ''}</span></div>`}
       <label class="field"><span>Link name <em>(only you see this)</em></span><input value=${f.name} maxlength="120" onInput=${(e) => set('name')(e.target.value)} /></label>
       <div class="toggles">
         <${Toggle} label="Allow comments" hint="Reviewers can leave time-coded notes and drawings" checked=${f.allowComments} onChange=${set('allowComments')} />
@@ -77,9 +84,9 @@ function ShareForm({ close, target, existing }) {
   </form>`;
 }
 
-// target: { projectId, scope: 'project'|'folder'|'asset', id, name }
+// target: { projectId, scope: 'project'|'folder'|'asset', id, name }, or { projectId, scope: 'assets', ids, names, name, title } for selected files
 export function openShareDialog(target) {
-  return openDialog((close) => html`<${ModalHeader} title=${`Share “${target.name}”`} close=${close} /><${ShareForm} close=${close} target=${target} />`);
+  return openDialog((close) => html`<${ModalHeader} title=${target.title || `Share “${target.name}”`} close=${close} /><${ShareForm} close=${close} target=${target} />`);
 }
 function editShare(share) {
   return openDialog((close) => html`<${ModalHeader} title="Edit review link" close=${close} /><${ShareForm} close=${close} existing=${share} />`);

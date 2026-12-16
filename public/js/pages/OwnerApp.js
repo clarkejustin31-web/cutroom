@@ -373,6 +373,24 @@ function ProjectView({ projectId, folderId }) {
   const setFiles = (v) => setPrefs((cur) => ({ ...cur, files: { ...cur.files, ...v } }));
   const reqRef = useRef(0);
 
+  // Files picked for a review link. Kept while you move between folders of this project.
+  const [sel, setSel] = useState(() => new Map()); // asset id -> name
+  const [selectMode, setSelectMode] = useState(false);
+  const lastPick = useRef(null);
+  const selecting = selectMode || sel.size > 0;
+  const clearSel = () => {
+    setSel(new Map());
+    setSelectMode(false);
+    lastPick.current = null;
+  };
+  useEffect(clearSel, [projectId]);
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e) => e.key === 'Escape' && !document.querySelector('.modal') && clearSel();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [selecting]);
+
   const load = async () => {
     const n = ++reqRef.current;
     try {
@@ -442,6 +460,7 @@ function ProjectView({ projectId, folderId }) {
       [
         { label: 'Open', icon: 'eye', onClick: () => navigate(assetHref(a.id)) },
         { label: 'Share review link', icon: 'link', onClick: () => openShareDialog({ projectId, scope: 'asset', id: a.id, name: a.name }) },
+        { label: sel.has(a.id) ? 'Deselect' : 'Select', icon: 'checkSquare', onClick: () => selection.toggle(a) },
         { label: 'Upload new version', icon: 'upload', onClick: async () => upload(await pickFiles({ multiple: false }), { assetId: a.id }) },
         a.versionCount > 1 && { label: `Manage versions (${a.versionCount})`, icon: 'layers', onClick: async () => (await openVersionManager(a, (await api(`/api/assets/${a.id}`)).versions), load(), refreshOverview()) },
         { label: 'Rename', icon: 'pencil', onClick: async () => {
@@ -518,7 +537,37 @@ function ProjectView({ projectId, folderId }) {
   const crumbs = [{ id: null, name: project.name }, ...data.path];
   const current = crumbs[crumbs.length - 1];
 
-  return html`<div class=${cls('project', dropActive && 'drop-active')} ...${dropProps}>
+  const selection = {
+    active: selecting,
+    has: (id) => sel.has(id),
+    // Shift-click selects everything between the last file you picked and this one.
+    toggle: (a, e) => {
+      const ids = assets.map((x) => x.id);
+      const from = lastPick.current ? ids.indexOf(lastPick.current) : -1;
+      setSel((cur) => {
+        const next = new Map(cur);
+        if (e?.shiftKey && from >= 0) {
+          const to = ids.indexOf(a.id);
+          for (const x of assets.slice(Math.min(from, to), Math.max(from, to) + 1)) next.set(x.id, x.name);
+        } else if (next.has(a.id)) next.delete(a.id);
+        else next.set(a.id, a.name);
+        return next;
+      });
+      lastPick.current = a.id;
+    },
+  };
+  const selectAll = () => setSel((cur) => new Map([...cur, ...assets.map((a) => [a.id, a.name])]));
+  const sendForReview = async () => {
+    const ids = [...sel.keys()];
+    const n = ids.length;
+    const target =
+      n === 1
+        ? { projectId, scope: 'asset', id: ids[0], name: sel.get(ids[0]) }
+        : { projectId, scope: 'assets', ids, names: ids.map((id) => sel.get(id)), name: `${project.name}: ${n} files`, title: `Send ${n} files for review` };
+    if (await openShareDialog(target)) clearSel();
+  };
+
+  return html`<div class=${cls('project', dropActive && 'drop-active', selecting && 'selecting')} ...${dropProps}>
     <${CleanupBanner} />
     <div class="topbar">
       <div class="crumbs">
@@ -546,6 +595,9 @@ function ProjectView({ projectId, folderId }) {
           <button role="radio" aria-checked=${files.view === 'grid'} class=${cls(files.view === 'grid' && 'on')} onClick=${() => setFiles({ view: 'grid' })} title="Grid"><${Icon} name="grid" size=${15} /></button>
           <button role="radio" aria-checked=${files.view === 'list'} class=${cls(files.view === 'list' && 'on')} onClick=${() => setFiles({ view: 'list' })} title="List"><${Icon} name="list" size=${15} /></button>
         </div>
+        ${(data.assets.length > 0 || selecting) &&
+        html`<button class=${cls('btn btn-sm', selecting && 'on')} onClick=${() => (selecting ? clearSel() : setSelectMode(true))} title="Pick files to send for review together">
+          <${Icon} name="checkSquare" size=${15} />${selecting ? 'Cancel' : 'Select'}</button>`}
         <button class="btn btn-sm" onClick=${() => openLinksManager(projectId, project.name)} title="Review links for this project"><${Icon} name="link" size=${15} />Links</button>
         <button class="btn btn-sm" onClick=${() => openShareDialog(folderId ? { projectId, scope: 'folder', id: folderId, name: current.name } : { projectId, scope: 'project', id: null, name: project.name })}>Share</button>
         <button class="btn btn-sm" onClick=${newFolder}><${Icon} name="folderPlus" size=${15} />New folder</button>
@@ -569,8 +621,15 @@ function ProjectView({ projectId, folderId }) {
               <p>or click to choose files. Folders keep their subfolders. Drop a file onto an existing card to add it as a new version.</p>
             </button>`
         : html`<${AssetGrid} folders=${folders} assets=${assets} size=${files.view === 'list' ? 'list' : files.size} folderHref=${(id) => `/p/${projectId}?f=${id}`} assetHref=${(id) => assetHref(id)}
-            dnd=${dnd} assetMenu=${assetMenu} folderMenu=${folderMenu} />`}
+            dnd=${dnd} assetMenu=${assetMenu} folderMenu=${folderMenu} selection=${selection} />`}
     </div>
+    ${selecting &&
+    html`<div class="select-bar" role="toolbar" aria-label="Selected files">
+      <button class="icon-btn sm" onClick=${clearSel} aria-label="Clear selection" title="Clear (Esc)"><${Icon} name="x" size=${16} /></button>
+      <span class="select-count">${sel.size ? `${sel.size} ${sel.size === 1 ? 'file' : 'files'} selected` : 'Click files to select them'}</span>
+      ${assets.some((a) => !sel.has(a.id)) && html`<button class="btn btn-quiet btn-sm" onClick=${selectAll}>Select all</button>`}
+      <button class="btn btn-primary btn-sm" disabled=${!sel.size} onClick=${sendForReview}><${Icon} name="send" size=${15} />Send for review</button>
+    </div>`}
     ${dropActive && html`<div class="drop-banner"><${Icon} name="upload" size=${18} /><span>Drop to upload to <b>${current.name}</b>, or onto a card to add a new version</span></div>`}
   </div>`;
 }

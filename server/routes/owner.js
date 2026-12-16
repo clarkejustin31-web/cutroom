@@ -293,6 +293,8 @@ owner.post('/assets/:id/stack', (req, res) => {
       q.run('UPDATE versions SET asset_id = ?, position = ? WHERE id = ?', target.id, base + i + 1, v.id)
     );
     q.run("UPDATE shares SET target_id = ? WHERE scope = 'asset' AND target_id = ?", target.id, source.id);
+    // Links made from selected files keep the stack in place of the file stacked onto it.
+    q.run('INSERT OR IGNORE INTO share_assets(share_id, asset_id, position) SELECT share_id, ?, position FROM share_assets WHERE asset_id = ?', target.id, source.id);
     // Like Frame.io, the stack takes the name of its newest version.
     q.run(
       "UPDATE assets SET name = ?, status = CASE WHEN status IN ('approved', 'changes') THEN 'needs_review' ELSE status END WHERE id = ?",
@@ -417,6 +419,10 @@ function shareOut(s) {
   let targetName = null;
   if (s.scope === 'folder') targetName = q.get('SELECT name FROM folders WHERE id = ?', s.target_id)?.name;
   if (s.scope === 'asset') targetName = q.get('SELECT name FROM assets WHERE id = ?', s.target_id)?.name;
+  if (s.scope === 'assets') {
+    const n = q.get('SELECT COUNT(*) AS n FROM share_assets WHERE share_id = ?', s.id).n;
+    targetName = `${n} selected ${n === 1 ? 'file' : 'files'}`;
+  }
   return {
     id: s.id,
     url: `${config.publicUrl}/r/${s.token}`,
@@ -461,7 +467,13 @@ owner.post('/shares', (req, res) => {
   const p = getProject(b.projectId);
   const scope = b.scope || 'project';
   let targetId = null;
-  if (scope === 'folder') {
+  let assetIds = null;
+  if (scope === 'assets') {
+    assetIds = [...new Set(Array.isArray(b.assetIds) ? b.assetIds.map(String) : [])];
+    if (!assetIds.length) throw httpError(400, 'Choose at least one file');
+    if (assetIds.length > 500) throw httpError(400, 'A review link can hold up to 500 files');
+    for (const id of assetIds) if (getAsset(id).project_id !== p.id) throw httpError(400, 'Every file must be in this project');
+  } else if (scope === 'folder') {
     targetId = b.targetId;
     if (getFolder(targetId).project_id !== p.id) throw httpError(400, 'Folder is in another project');
   } else if (scope === 'asset') {
@@ -470,11 +482,14 @@ owner.post('/shares', (req, res) => {
   } else if (scope !== 'project') throw httpError(400, 'Unknown share scope');
   const f = shareFields(b, { name: 'Review link', password_hash: null, expires_at: null, allow_download: 1, allow_comments: 1, allow_approve: 1, show_versions: 1, disabled: 0 });
   const id = newId();
-  q.run(
-    `INSERT INTO shares(id, token, project_id, scope, target_id, name, password_hash, expires_at, allow_download, allow_comments, allow_approve, show_versions, disabled, created_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, Date.now()
-  );
+  tx(() => {
+    q.run(
+      `INSERT INTO shares(id, token, project_id, scope, target_id, name, password_hash, expires_at, allow_download, allow_comments, allow_approve, show_versions, disabled, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, Date.now()
+    );
+    assetIds?.forEach((aid, i) => q.run('INSERT INTO share_assets(share_id, asset_id, position) VALUES(?, ?, ?)', id, aid, i));
+  });
   touchProject(p.id);
   res.json({ share: shareOut(q.get('SELECT * FROM shares WHERE id = ?', id)) });
 });

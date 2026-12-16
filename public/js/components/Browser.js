@@ -12,11 +12,13 @@ const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
  * Grid of folders and assets.
  * dnd (owner only): { onFilesToFolder(read, folderId), onFilesToAsset(files, asset), onStack(sourceId, target), onMoveToFolder(assetId, folderId) }
  * `read` comes from captureDrop(): call it to get [{ file, dirs }], including dropped folders.
+ * selection (owner only): { active, has(id), toggle(asset, event) }. Files get a tick box; while
+ * anything is selected, clicking a card selects it instead of opening it.
  */
-export function AssetGrid({ folders, assets, folderHref, assetHref, dnd, assetMenu, folderMenu, size = 'm', showVersions = true }) {
-  return html`<div class=${'grid grid-' + size}>
+export function AssetGrid({ folders, assets, folderHref, assetHref, dnd, assetMenu, folderMenu, size = 'm', showVersions = true, selection }) {
+  return html`<div class=${cls('grid grid-' + size, selection && 'can-select', selection?.active && 'selecting')}>
     ${folders.map((f) => html`<${FolderCard} key=${f.id} f=${f} href=${folderHref(f.id)} dnd=${dnd} menu=${folderMenu} />`)}
-    ${assets.map((a) => html`<${AssetCard} key=${a.id} a=${a} href=${assetHref(a.id)} dnd=${dnd} menu=${assetMenu} showVersions=${showVersions} />`)}
+    ${assets.map((a) => html`<${AssetCard} key=${a.id} a=${a} href=${assetHref(a.id)} dnd=${dnd} menu=${assetMenu} showVersions=${showVersions} selection=${selection} />`)}
   </div>`;
 }
 
@@ -77,7 +79,7 @@ function FolderCard({ f, href, dnd, menu }) {
   </a>`;
 }
 
-function AssetCard({ a, href, dnd, menu, showVersions }) {
+function AssetCard({ a, href, dnd, menu, showVersions, selection }) {
   const v = a.current;
   const [frame, setFrame] = useState(-1);
   const [over, dropProps, reset] = useDropTarget(dnd && ((e) => (hasFiles(e) ? 'files' : draggingAsset && draggingAsset.id !== a.id ? 'asset' : null)));
@@ -94,7 +96,16 @@ function AssetCard({ a, href, dnd, menu, showVersions }) {
     setFrame(Math.min(v.filmstripFrames - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * v.filmstripFrames))));
   };
   const stacked = showVersions && a.versionCount > 1;
-  return html`<a class=${cls('card asset-card', stacked && 'stacked', over && 'drop-over')} href=${href} draggable=${!!dnd}
+  const selected = !!selection?.has(a.id);
+  const onClick = selection
+    ? (e) => {
+        if (!selection.active && !e.shiftKey) return; // a normal click opens the file
+        e.preventDefault();
+        selection.toggle(a, e);
+      }
+    : undefined;
+  return html`<a class=${cls('card asset-card', stacked && 'stacked', over && 'drop-over', selected && 'selected')} href=${href} draggable=${!!dnd} onClick=${onClick}
+    aria-selected=${selection ? String(selected) : undefined}
     onDragStart=${dnd ? (e) => {
       draggingAsset = a;
       window.__cutroomDragAsset = a.id;
@@ -105,6 +116,9 @@ function AssetCard({ a, href, dnd, menu, showVersions }) {
     ...${dropProps} onDrop=${dnd ? onDrop : undefined}
     onContextMenu=${menu ? (e) => (e.preventDefault(), menu(e, a, { x: e.clientX, y: e.clientY })) : undefined}>
     <div class="thumb" onMouseMove=${scrub} onMouseLeave=${() => setFrame(-1)}>
+      ${selection &&
+      html`<button type="button" class=${cls('card-check', selected && 'on')} role="checkbox" aria-checked=${String(selected)} aria-label=${`Select ${a.name}`}
+        onClick=${(e) => (e.preventDefault(), e.stopPropagation(), selection.toggle(a, e))}>${selected && html`<${Icon} name="check" size=${14} />`}</button>`}
       ${v.thumb ? html`<img src=${v.thumb} alt="" loading="lazy" draggable="false" />` : html`<div class="thumb-icon"><${Icon} name=${kindIcon(v.kind)} size=${34} /></div>`}
       ${frame >= 0 &&
       html`<div class="filmstrip" style=${`background-image:url(${v.filmstrip});background-size:${v.filmstripFrames * 100}% 100%;background-position:${v.filmstripFrames > 1 ? (frame / (v.filmstripFrames - 1)) * 100 : 0}% 0`}>

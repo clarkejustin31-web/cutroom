@@ -36,6 +36,8 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; line-height: 1.15; }
 .site-header { position: sticky; top: 0; z-index: 10; background: rgba(4, 6, 11, 0.6); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); }
 .header-row { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; font-size: 18px; letter-spacing: -0.01em; }
+/* The Cutroom wordmark: heavy italic. */
+.brand span, .footer-brand span { font-style: italic; font-weight: 800; letter-spacing: -0.03em; padding-right: 0.06em; }
 .brand:hover { text-decoration: none; }
 .site-nav { display: flex; align-items: center; gap: 22px; }
 .site-nav a { color: var(--text2); font-size: 14.5px; }
@@ -43,14 +45,19 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; line-height: 1.15; }
 .site-nav .nav-signin { color: var(--text); border: 1px solid var(--border2); border-radius: 8px; padding: 6px 14px; }
 .site-nav .nav-signin:hover { background: var(--panel2); }
 
-/* ---------- Sign in with Google (dark theme, per Google's branding guidelines) ---------- */
-.gsi-btn { display: inline-flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px 0 12px; border-radius: 20px;
-  background: #131314; border: 1px solid #8e918f; color: #e3e3e3; font: 500 14px/1 Roboto, var(--font); white-space: nowrap;
-  transition: background 0.15s, box-shadow 0.15s; }
-.gsi-btn:hover { text-decoration: none; background: #1f1f21; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); }
-.gsi-btn:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+/* ---------- Sign in with Google (light theme, pill, per Google's branding guidelines) ---------- */
+.gsi-btn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; height: 40px; padding: 0 16px 0 12px; border-radius: 20px;
+  background: #ffffff; border: 1px solid #747775; color: #1f1f1f; font: 500 14px/1 Roboto, var(--font); white-space: nowrap;
+  transition: background 0.15s, box-shadow 0.2s, transform 0.2s; }
+.gsi-btn:hover { text-decoration: none; background: #f2f2f2; }
+.gsi-btn:active { transform: translateY(1px); }
+.gsi-btn:focus-visible { outline: 3px solid var(--accent-hi); outline-offset: 3px; }
 .gsi-btn .g-logo { width: 20px; height: 20px; flex: none; }
-.gsi-lg { height: 50px; padding: 0 24px 0 18px; border-radius: 25px; font-size: 16px; }
+/* The large one on the home page sits in a soft blue glow. */
+.gsi-lg { height: 54px; min-width: 264px; padding: 0 28px 0 22px; border-radius: 27px; gap: 14px; font-size: 16px; letter-spacing: 0.1px;
+  box-shadow: 0 0 0 6px rgba(58, 134, 255, 0.13), 0 18px 48px -10px rgba(58, 134, 255, 0.6); }
+.gsi-lg:hover { box-shadow: 0 0 0 7px rgba(58, 134, 255, 0.2), 0 22px 56px -10px rgba(58, 134, 255, 0.75); transform: translateY(-1px); }
+.gsi-lg .g-logo { width: 22px; height: 22px; }
 
 .alert { padding: 12px 16px; border-radius: 10px; background: rgba(255, 85, 98, 0.1); border: 1px solid rgba(255, 85, 98, 0.4); color: #ffb3b9; font-size: 14.5px; max-width: 420px; }
 
@@ -58,7 +65,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; line-height: 1.15; }
 .hero-min { position: relative; min-height: 100vh; min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: 48px 24px 96px; }
 .hero-center { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .hero-logo { width: 64px; height: 64px; filter: drop-shadow(0 10px 30px rgba(58, 134, 255, 0.35)); }
-.hero-center h1 { margin-top: 22px; font-size: clamp(40px, 7vw, 64px); font-weight: 700; letter-spacing: -0.035em;
+.hero-center h1 { margin-top: 22px; font-size: clamp(44px, 7.5vw, 72px); font-weight: 800; font-style: italic; letter-spacing: -0.045em; padding: 0 0.1em;
   background: linear-gradient(180deg, #ffffff 30%, #a9c6ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .tagline { margin: 12px 0 36px; font-size: clamp(17px, 2.2vw, 20px); color: var(--text2); }
 .hero-center .alert { margin: -12px 0 24px; }
@@ -91,7 +98,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; line-height: 1.15; }
 /* ---------- footer ---------- */
 .site-footer { border-top: 1px solid var(--border); padding: 32px 0 40px; color: var(--muted); font-size: 13.5px; }
 .footer-row { display: grid; grid-template-columns: auto 1fr; gap: 14px 32px; align-items: center; }
-.footer-brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; }
+.footer-brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; font-size: 15px; }
 .site-footer nav { display: flex; gap: 22px; justify-content: flex-end; flex-wrap: wrap; }
 .site-footer nav a { color: var(--text2); }
 .fine { grid-column: 1 / -1; margin: 6px 0 0; font-size: 12.5px; line-height: 1.55; }

@@ -137,7 +137,8 @@ export function ReviewApp({ token }) {
       ensureIdentity,
       assetHref: (aid, vid) => `${base}/a/${aid}${vid ? `?v=${vid}` : ''}`,
       compareHref: (aid, a, b) => `${base}/compare/${aid}?a=${a}&b=${b}`,
-      backHref: (asset) => (share.scope === 'asset' ? null : `${base}${asset?.folderId && asset.folderId !== share.rootFolderId ? `?f=${asset.folderId}` : ''}`),
+      backHref: (asset) =>
+        share.scope === 'asset' ? null : share.scope === 'assets' ? base : `${base}${asset?.folderId && asset.folderId !== share.rootFolderId ? `?f=${asset.folderId}` : ''}`,
       crumbs: (data) => share.scope === 'asset' ? html`<span>${share.projectName}</span>` : html`<span>${share.title}</span>${data.path.slice(share.scope === 'folder' ? 1 : 0).map((f) => html` / <span>${f.name}</span>`)}`,
       rapi,
     };
