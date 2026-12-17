@@ -29,6 +29,9 @@ export const config = {
   adminPassword: env.ADMIN_PASSWORD || '',
   sessionSecret: env.SESSION_SECRET || '',
   storageLimitGb: Number(env.STORAGE_LIMIT_GB || 500),
+  // Adobe Fonts web project ID (fonts.adobe.com > Web Projects). Loads Neue Haas Grotesk Display
+  // for every visitor; without it, devices that have the font installed use it and others fall back.
+  adobeFontsKit: /^[a-z0-9]{5,16}$/i.test((env.ADOBE_FONTS_KIT || '').trim()) ? env.ADOBE_FONTS_KIT.trim().toLowerCase() : '',
   driveFolderName: env.DRIVE_FOLDER_NAME || 'Cutroom',
   // Browser uploads straight to Google (fast, no server bandwidth). Falls back to
   // relaying through this server automatically if the browser can't reach Google directly.

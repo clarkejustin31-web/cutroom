@@ -20,19 +20,25 @@ const contactLink = () =>
 const contactSection = () => (config.supportEmail ? `<h2>Contact</h2>\n<p>Email ${contactLink()}.</p>` : '');
 
 // No scripts at all on these pages.
+const kit = config.adobeFontsKit;
 export const pageCsp = [
   "default-src 'none'",
-  "style-src 'self'",
+  kit ? "style-src 'self' https://use.typekit.net https://p.typekit.net" : "style-src 'self'",
+  kit ? 'font-src https://use.typekit.net' : '',
   "img-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
-].join('; ');
+]
+  .filter(Boolean)
+  .join('; ');
 
 const googleG = `<svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
 
-const googleButton = (extra = '') =>
-  `<a class="gsi-btn ${extra}" href="/auth/google">${googleG}<span>Sign in with Google</span></a>`;
+// Pill button in Google's dark theme (fill #131314, standard G on white, Google's wording),
+// with a glow that runs around its edge and a light sweep. All CSS: these pages run no scripts.
+const googleButton = () =>
+  `<div class="gsi-wrap"><span class="gsi-glow" aria-hidden="true"></span><a class="gsi-btn" href="/auth/google"><span class="gsi-g">${googleG}</span><span class="gsi-label">Sign in with Google</span><span class="gsi-go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a></div>`;
 
 const icon = (d) =>
   `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -46,6 +52,43 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   drive: '<path d="M8 4h8l6 10-4 6H6l-4-6 6-10z"/><path d="M8 4l6 10h8M2 14h12l-4 6"/>',
 };
+
+// Google Drive's mark, shown where Cutroom connects to Drive.
+const driveLogo = `<svg class="drive-logo" viewBox="0 0 87.3 78" aria-hidden="true"><path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/><path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/><path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/><path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/><path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/><path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/></svg>`;
+
+// The looping picture beside the sign-in: Drive gets connected, storage appears, files land in a project.
+// Plain markup animated by site.css (no scripts, no inline styles: the page's CSP allows neither).
+function demoScene() {
+  const wave = Array.from({ length: 30 }, (_, i) => {
+    const h = Math.round(8 + 30 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.21)));
+    return `<rect x="${i * 6}" y="${(40 - h) / 2}" width="3.2" height="${h}" rx="1.6"/>`;
+  }).join('');
+  const card = (n, thumb, title, sub) =>
+    `<div class="dc dc${n}"><div class="dc-in"><div class="dt">${thumb}</div><div class="dm"><b>${title}</b><span>${sub}</span></div></div></div>`;
+  const film = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>';
+  const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  return `<div class="demo">
+      <div class="demo-top">
+        <img class="demo-logo" src="/icon-96.png" alt="">
+        <span class="demo-title">Brand film</span>
+        <span class="demo-drive"><span class="dd-off">No storage yet</span><span class="dd-on">${driveLogo}Drive connected</span></span>
+        <span class="demo-people"><i class="p1">T</i><i class="p2">J</i><i class="p3">M</i></span>
+        <span class="demo-btn">Share</span><span class="demo-btn blue">Upload</span>
+      </div>
+      <div class="demo-tabs"><span class="on">Media</span><span>Links</span><span class="demo-meter"><span class="dm-text"><b class="demo-gb"></b> of 2 TB</span><span class="dm-bar"><i></i></span></span></div>
+      <div class="demo-grid">
+        ${card(1, '<div class="dimg i-marble"></div><span class="dchip"><i class="amber"></i>Needs review</span><span class="ddur">05:10</span>', 'Opening.mov', 'Thomas · 21.4 GB')}
+        ${card(2, '<div class="dimg i-plant"></div><span class="ddur">03:42</span>', 'Interview.mov', 'Jakub · 34.0 GB')}
+        ${card(3, '<div class="dfold"><div class="dimg i-sunset"></div><div class="dside"><div class="dimg i-sky"></div><b>+4</b></div></div>', 'Selects', '6 files')}
+        ${card(4, `<div class="dwave"><span class="dplay"></span><svg class="dw" viewBox="0 0 180 40" preserveAspectRatio="none">${wave}</svg><span class="ddur">01:17</span></div>`, 'Voiceover.wav', 'Thomas · 0.4 GB')}
+        ${card(5, '<div class="dimg i-neon"></div><span class="dchip"><i class="blue"></i>In progress</span><span class="ddur">02:14</span>', 'Grade_v2.mov', 'Jakub · 28.7 GB')}
+        ${card(6, `<div class="dup"><span class="dtile">${film}</span><span class="dbar"><i></i></span></div><div class="dimg i-flower"></div><span class="ddur">04:08</span>`, 'Final_cut.mov', 'You · 35.5 GB')}
+      </div>
+      <div class="demo-connect"><div class="dcn">${driveLogo}<b>Connect Google Drive</b><span>Uploads are saved to your own Drive.</span><span class="dcn-btn"><span class="dcn-a">Connect</span><span class="dcn-b">${tick}Connected</span></span></div></div>
+      <div class="demo-toast">${driveLogo}<span><b>2 TB</b> of room, from your Drive</span></div>
+      <svg class="demo-cursor" viewBox="0 0 24 24"><path d="M5 3l14 7.2-6.3 1.8L9.6 18z" fill="#fff" stroke="#0b0d12" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    </div>`;
+}
 
 function layout({ title, description, body, path = '/', home = false }) {
   const canonical = `${config.publicUrl}${path}`;
@@ -65,7 +108,7 @@ function layout({ title, description, body, path = '/', home = false }) {
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/favicon-48.png" sizes="48x48" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/css/site.css">
+${kit ? `<link rel="stylesheet" href="https://use.typekit.net/${kit}.css">\n` : ''}<link rel="stylesheet" href="/css/site.css">
 </head>
 <body id="top"${home ? ' class="home"' : ''}>
 ${home ? '' : `<header class="site-header">
@@ -121,7 +164,7 @@ export function homePage({ authError } = {}) {
       <h1>Welcome</h1>
       <p class="signin-sub">Sign in to continue to Cutroom.</p>
       ${authError ? `<div class="alert" role="alert">${esc(authError)}</div>` : ''}
-      ${googleButton('gsi-dark')}
+      ${googleButton()}
       <p class="signin-note">Got a review link? Just open it. Reviewers don't need an account.</p>
     </div>
     <nav class="split-foot" aria-label="More">
@@ -135,17 +178,7 @@ export function homePage({ authError } = {}) {
       <p class="pitch-sub">Cutroom keeps every file in your own Drive. Nothing to upgrade.</p>
     </div>
     <div class="art" aria-hidden="true">
-      <div class="art-frame">
-        <div class="art-sky"></div><div class="art-hill"></div><div class="art-sun"></div>
-        <div class="art-box"></div>
-        <div class="art-bubble"><b>00:12:08</b>Warmer grade here?</div>
-        <div class="art-cursor">${icon('<path d="M5 3l14 7-6 2-2 6z" fill="currentColor"/>')}<span>Client</span></div>
-        <div class="art-ok">${icon(ICONS.check)}Approved</div>
-      </div>
-      <div class="art-timeline">
-        <div class="art-track"><div class="art-fill"></div><div class="art-head"></div></div>
-        <span class="art-m m1"></span><span class="art-m m2"></span><span class="art-m m3"></span>
-      </div>
+      ${demoScene()}
     </div>
   </div>
 </section>
@@ -241,7 +274,7 @@ export function privacyPage() {
 <p>We don't sell, rent or trade personal information. Information is shared only:</p>
 <ul>
   <li>with reviewers, who see the files, comments and reviewer names inside the review link the owner sends them;</li>
-  <li>with service providers that run Cutroom on our behalf: Google (sign-in and Drive storage), Render (hosting) and, only if the owner turns on email alerts, Resend (resend.com), which delivers those emails. An alert email contains the reviewer's name, what they did, the file name and up to 300 characters of the comment, and is sent only to the owner's chosen address;</li>
+  <li>with service providers that run Cutroom on our behalf: Google (sign-in and Drive storage), Render (hosting),${kit ? ' Adobe Fonts (which serves the typeface and counts page views for font licensing, without cookies),' : ''} and, only if the owner turns on email alerts, Resend (resend.com), which delivers those emails. An alert email contains the reviewer's name, what they did, the file name and up to 300 characters of the comment, and is sent only to the owner's chosen address;</li>
   <li>if the law requires it, or to protect the safety and security of our users and the service.</li>
 </ul>
 

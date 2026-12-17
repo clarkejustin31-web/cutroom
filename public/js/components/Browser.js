@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { html, fmtBytes, fmtDuration, timeAgo, cls, statusOf } from '../lib.js';
+import { html, fmtBytes, fmtDuration, timeAgo, cls, statusOf, portraitOf } from '../lib.js';
 import { Icon } from '../icons.js';
 import { StatusPill } from './ui.js';
 import { captureDrop } from '../folderUpload.js';
@@ -234,6 +234,12 @@ function AssetCard({ a, i, href, dnd, menu, showVersions, selection, upload, fre
   const wave = audio && !v.thumb && v.peaks?.length > 0;
   const canPlay = v.playable && (v.kind === 'video' || audio);
   const st = statusOf(a.status);
+  // A vertical picture sits in its own portrait window over a blurred copy of itself.
+  const tall = (v.kind === 'video' || v.kind === 'image') && v.thumb ? portraitOf(v.width, v.height) : null;
+  const strip = frame >= 0 &&
+    html`<div class="filmstrip" style=${`background-image:url(${v.filmstrip});background-size:${v.filmstripFrames * 100}% 100%;background-position:${v.filmstripFrames > 1 ? (frame / (v.filmstripFrames - 1)) * 100 : 0}% 0`}>
+      <div class="scrub-line" style=${`left:${((frame + 0.5) / v.filmstripFrames) * 100}%`}></div>
+    </div>`;
   return html`<a class=${cls('card asset-card', stacked && 'stacked', over && 'drop-over', selected && 'selected', fresh && 'fresh')} href=${href} draggable=${!!dnd} onClick=${onClick}
     data-key=${'a:' + a.id} style=${`--i:${Math.min(i, 12)}`} aria-selected=${selection ? String(selected) : undefined}
     onDragStart=${dnd ? (e) => {
@@ -245,12 +251,13 @@ function AssetCard({ a, i, href, dnd, menu, showVersions, selection, upload, fre
     onDragEnd=${() => ((draggingAsset = null), (window.__cutroomDragAsset = null))}
     ...${dropProps} onDrop=${dnd ? onDrop : undefined}
     onContextMenu=${menu ? (e) => (e.preventDefault(), menu(e, a, { x: e.clientX, y: e.clientY })) : undefined}>
-    <div class=${cls('thumb', audio && 'audio-thumb', wave && 'has-wave')} onMouseMove=${scrub} onMouseLeave=${() => setFrame(-1)}>
-      ${v.thumb ? html`<img src=${v.thumb} alt="" loading="lazy" draggable="false" />` : wave ? html`<${Waveform} peaks=${v.peaks} />` : html`<${TypeTile} kind=${v.kind} fileName=${v.fileName} />`}
-      ${frame >= 0 &&
-      html`<div class="filmstrip" style=${`background-image:url(${v.filmstrip});background-size:${v.filmstripFrames * 100}% 100%;background-position:${v.filmstripFrames > 1 ? (frame / (v.filmstripFrames - 1)) * 100 : 0}% 0`}>
-        <div class="scrub-line" style=${`left:${((frame + 0.5) / v.filmstripFrames) * 100}%`}></div>
-      </div>`}
+    <div class=${cls('thumb', audio && 'audio-thumb', wave && 'has-wave', tall && 'tall-thumb')} onMouseMove=${scrub} onMouseLeave=${() => setFrame(-1)}>
+      ${tall
+        ? html`<div class="thumb-ambient" style=${`background-image:url(${v.thumb})`}></div>
+            <div class="v-window" style=${`aspect-ratio:${tall.ratio}`}><img src=${v.thumb} alt="" loading="lazy" draggable="false" />${strip}</div>`
+        : v.thumb ? html`<img src=${v.thumb} alt="" loading="lazy" draggable="false" />` : wave ? html`<${Waveform} peaks=${v.peaks} />` : html`<${TypeTile} kind=${v.kind} fileName=${v.fileName} />`}
+      ${!tall && strip}
+      ${tall && v.playable && html`<span class="badge-ratio" title="Vertical">${tall.label}</span>`}
       <div class="thumb-tl">
         ${selection &&
         html`<button type="button" class=${cls('card-check', selected && 'on')} role="checkbox" aria-checked=${String(selected)} aria-label=${`Select ${a.name}`}

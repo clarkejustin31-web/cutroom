@@ -23,7 +23,9 @@
   --ok: #29c76f;
   --warn: #f5a623;
   --radius: 10px;
-  --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  /* Neue Haas Grotesk Display Pro (55 Roman for text): from Adobe Fonts when a web project is set up,
+     or from the device when installed. Helvetica Neue is the same design on Apple devices. */
+  --font: 'neue-haas-grotesk-display', 'Neue Haas Grotesk Display Pro', 'Neue Haas Grotesk Display', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --mono: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
   color-scheme: dark;
 }
@@ -144,6 +146,17 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .thumb-icon { color: #4c4c5c; }
 .filmstrip { position: absolute; inset: 0; background-repeat: no-repeat; background-color: #08080b; }
+/* Vertical clips on cards: a portrait window over a blurred copy of the poster frame. */
+.tall-thumb { isolation: isolate; }
+.thumb-ambient { position: absolute; inset: -16px; z-index: -1; background: center / cover no-repeat; filter: blur(18px) saturate(1.2) brightness(0.5); }
+.v-window { position: relative; height: calc(100% - 18px); max-width: calc(100% - 18px); border-radius: 8px; overflow: hidden; background: #000;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 10px 26px -6px rgba(0, 0, 0, 0.75); }
+.v-window > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.v-window .filmstrip { background-color: #000; }
+.badge-ratio { position: absolute; bottom: 8px; left: 8px; padding: 2px 6px; border-radius: 5px; background: rgba(0, 0, 0, 0.72); color: #dfe6f3;
+  font: 500 11px/15px var(--mono); }
+.grid-list .v-window { height: calc(100% - 6px); max-width: calc(100% - 6px); border-radius: 4px; }
+.grid-list .badge-ratio { display: none; }
 .scrub-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .badge-version, .badge-duration, .badge-new, .badge-warn { position: absolute; font-size: 11.5px; font-weight: 600; border-radius: 5px; padding: 2px 6px; line-height: 15px; display: inline-flex; align-items: center; gap: 4px; }
 .badge-version { top: 8px; left: 8px; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
@@ -338,6 +351,18 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 .media-box { flex: 1; position: relative; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .media-box video, .media-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .stage.drawing .media-box { cursor: crosshair; }
+/* Vertical video and photos: the picture sits in a rounded portrait window, inset from the stage,
+   over a blurred, darkened copy of its poster frame. Annotations still measure the picture itself. */
+.media-box.tall { isolation: isolate; padding: 22px 24px; }
+.stage-ambient { position: absolute; inset: -40px; z-index: -1; background: center / cover no-repeat; filter: blur(48px) saturate(1.25) brightness(0.42); transform: translateZ(0); }
+.media-box.tall::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 60% 75% at 50% 50%, transparent 40%, rgba(0, 0, 0, 0.55)); }
+.v-frame { position: absolute; pointer-events: none; border-radius: 14px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 30px 80px -20px rgba(0, 0, 0, 0.9), 0 0 60px -10px rgba(58, 134, 255, 0.18); }
+.v-frame-tag { position: absolute; left: calc(100% + 12px); bottom: 2px; padding: 3px 8px; border-radius: 6px; white-space: nowrap;
+  background: rgba(10, 12, 18, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); color: #c9d2e3; font: 500 11.5px/1.2 var(--mono); }
+.stage:fullscreen .media-box.tall { padding: 14px; }
+@media (max-width: 900px) { .media-box.tall { padding: 12px; } .v-frame-tag { display: none; } }
 .anno-layer { position: absolute; pointer-events: none; }
 .anno-layer.editable { pointer-events: auto; cursor: crosshair; touch-action: none; outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); }
 .big-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(15, 15, 22, 0.6);
@@ -832,13 +857,40 @@ a.crumb:hover { color: var(--text); background: var(--panel2); }
 [data-theme='light'] .card.stacked::before { background: #ececf2; }
 [data-theme='light'] .select-bar { box-shadow: 0 16px 40px rgba(20, 20, 40, 0.18); }
 
-/* ---------- Sign in with Google (dark theme, rectangular, per Google's branding guidelines) ---------- */
-.gsi-btn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; height: 48px; width: 100%; max-width: 320px; padding: 0 20px; border-radius: 4px;
-  background: #131314; border: 1px solid #8e918f; color: #e3e3e3; font: 500 15px/1 Roboto, var(--font); white-space: nowrap; margin: 6px 0;
-  transition: background 0.15s, border-color 0.15s, box-shadow 0.2s; }
-.gsi-btn:hover { text-decoration: none; background: #1c1c1f; border-color: #a8aba9; color: #e3e3e3; box-shadow: 0 10px 30px -12px rgba(58, 134, 255, 0.55); }
-.gsi-btn:focus-visible { outline: 3px solid var(--accent-hi); outline-offset: 3px; }
-.gsi-btn .g-logo { width: 20px; height: 20px; flex: none; }
+/* ---------- Sign in with Google: a pill in Google's dark theme (#131314 fill, standard G on white,
+   Google's wording), with a glow running around its edge and a light sweep across it ---------- */
+@property --gsi-a { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+.gsi-wrap { position: relative; isolation: isolate; width: 100%; max-width: 380px; border-radius: 999px; animation: gsi-spin 5s linear infinite; }
+.gsi-glow { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; filter: blur(14px); opacity: 0.55;
+  background: conic-gradient(from var(--gsi-a), rgba(58, 134, 255, 0.18), rgba(58, 134, 255, 0.18) 50%, #3a86ff 68%, #a9c9ff 78%, #6f6bff 88%, rgba(58, 134, 255, 0.18));
+  transition: opacity 0.3s, filter 0.3s; }
+.gsi-wrap:hover .gsi-glow { opacity: 0.95; filter: blur(18px); }
+.gsi-btn { position: relative; display: flex; align-items: center; gap: 14px; height: 58px; padding: 0 8px; border-radius: 999px; overflow: hidden;
+  border: 1px solid transparent; color: #e3e3e3; font: 500 15px/1 Roboto, var(--font); white-space: nowrap; text-decoration: none;
+  background: linear-gradient(#131314, #131314) padding-box,
+    conic-gradient(from var(--gsi-a), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14) 50%, #5b9bff 66%, #ffffff 77%, #8f8bff 88%, rgba(255, 255, 255, 0.14)) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 18px 40px -18px rgba(58, 134, 255, 0.55); transition: transform 0.15s; }
+.gsi-btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.08) 42%, rgba(255, 255, 255, 0.2) 50%, rgba(255, 255, 255, 0.08) 58%, transparent 70%);
+  animation: gsi-sweep 4.2s cubic-bezier(0.4, 0, 0.2, 1) 0.8s infinite; }
+.gsi-btn:hover { color: #fff; text-decoration: none; }
+.gsi-btn:active { transform: scale(0.99); }
+.gsi-btn:focus-visible { outline: 2px solid #a9c9ff; outline-offset: 4px; }
+.gsi-g { width: 40px; height: 40px; flex: none; border-radius: 50%; background: #fff; display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+.gsi-g .g-logo { width: 20px; height: 20px; }
+.gsi-label { flex: 1; text-align: left; letter-spacing: 0.01em; }
+.gsi-go { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.1); color: #e3e3e3;
+  transition: background 0.2s, color 0.2s; }
+.gsi-go svg { width: 18px; height: 18px; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.gsi-btn:hover .gsi-go { background: #fff; color: #131314; }
+.gsi-btn:hover .gsi-go svg { transform: translateX(2px); }
+@keyframes gsi-spin { to { --gsi-a: 360deg; } }
+@keyframes gsi-sweep { 0% { transform: translateX(-120%); } 45%, 100% { transform: translateX(120%); } }
+@media (prefers-reduced-motion: reduce) {
+  .gsi-wrap { animation: none; }
+  .gsi-btn::after { display: none; }
+}
+.login-card .gsi-wrap { max-width: 330px; margin: 10px auto; }
 
 /* ---------- file cards: chips, play button, waveforms, folder mosaics ---------- */
 .grid { padding-top: 14px; }

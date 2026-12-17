@@ -121,6 +121,7 @@ Browsers can play **H.264 / H.265 MP4 or MOV**, WebM, and most images and audio.
 | `RESEND_API_KEY` | — | Turns on email alerts (Settings → Notifications), sent through [Resend](https://resend.com). The in-app bell works without it |
 | `MAIL_FROM` | `Cutroom <onboarding@resend.dev>` | Sender for alert emails. Resend's test sender only delivers to your own Resend account's address until you verify a domain |
 | `STORAGE_LIMIT_GB` | `500` | Cutroom's storage cap (also editable in Settings) |
+| `ADOBE_FONTS_KIT` | — | An Adobe Fonts web project ID that includes Neue Haas Grotesk Display. Loads the site's typeface for every visitor; without it, devices that have the font installed use it and others fall back to Helvetica Neue / Helvetica / Arial |
 | `DRIVE_FOLDER_NAME` | `Cutroom` | Name of the top folder in your Drive |
 | `DATA_DIR` | `./data` | Where the database is kept |
 | `SESSION_SECRET` | generated | Signs login cookies and media links |

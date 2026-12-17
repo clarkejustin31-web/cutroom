@@ -17,7 +17,10 @@ function Login({ session }) {
       <h1>Cutroom</h1>
       <p class="muted-text">Video review and approval, stored in your Google Drive.</p>
       ${session.mode === 'drive'
-        ? html`<a class="gsi-btn" href="/auth/google" data-native>${googleG}<span>Sign in with Google</span></a>
+        ? html`<div class="gsi-wrap">
+              <span class="gsi-glow" aria-hidden="true"></span>
+              <a class="gsi-btn" href="/auth/google" data-native><span class="gsi-g">${googleG}</span><span class="gsi-label">Sign in with Google</span><span class="gsi-go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+            </div>
           <p class="muted-text small">Cutroom only gets access to the files it creates in a “Cutroom” folder, never the rest of your Drive.</p>`
         : html`<form onSubmit=${async (e) => {
             e.preventDefault();

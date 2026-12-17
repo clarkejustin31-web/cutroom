@@ -149,6 +149,15 @@ export const STATUSES = [
 export const statusOf = (id) => STATUSES.find((s) => s.id === id) || STATUSES[0];
 
 export const cls = (...a) => a.filter(Boolean).join(' ');
+// Taller-than-wide pictures (phone video, Reels, Shorts, portrait photos) get a vertical frame.
+// Returns null for landscape, square or unknown sizes; otherwise the CSS ratio and a short label.
+const RATIOS = [[9, 16], [4, 5], [3, 4], [2, 3], [9, 19.5], [1, 2]];
+export function portraitOf(w, h) {
+  if (!(w > 0 && h > 0) || h < w * 1.04) return null;
+  const r = w / h;
+  const hit = RATIOS.find(([a, b]) => Math.abs(r - a / b) < 0.012);
+  return { ratio: `${w} / ${h}`, label: hit ? `${hit[0]}:${hit[1]}` : 'Vertical' };
+}
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export function isTyping(e) {

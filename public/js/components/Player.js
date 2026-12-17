@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'preact/hooks';
-import { html, createStore, useStore, fmtTC, fmtFps, fmtBytes, fmtDuration, timeAgo, isTyping, clamp, cls, toastError, toast, navigate, FPS_OPTIONS, frameOf } from '../lib.js';
+import { html, createStore, useStore, fmtTC, fmtFps, fmtBytes, fmtDuration, timeAgo, isTyping, clamp, cls, toastError, toast, navigate, FPS_OPTIONS, frameOf, portraitOf } from '../lib.js';
 import { Icon } from '../icons.js';
 import { openMenu, Spinner, StatusPill, kindIcon, EmptyState } from './ui.js';
 import { AnnotationLayer } from './Annotation.js';
@@ -125,15 +125,23 @@ function Workspace({ adapter, data, version, reload, setData }) {
       const m = mediaRef.current;
       const box = el.querySelector('.media-box');
       if (!m || !box) return;
-      const W = box.clientWidth;
-      const H = box.clientHeight;
+      // The picture's box inside the media element (which may be inset from the stage for vertical frames).
+      const own = m.clientWidth > 0 && m.clientHeight > 0;
+      const W = own ? m.clientWidth : box.clientWidth;
+      const H = own ? m.clientHeight : box.clientHeight;
+      const ox = own ? m.offsetLeft : 0;
+      const oy = own ? m.offsetTop : 0;
       const iw = m.videoWidth || m.naturalWidth || version.width;
       const ih = m.videoHeight || m.naturalHeight || version.height;
       if (!iw || !ih || !W || !H) return setRect(null);
       const s = Math.min(W / iw, H / ih);
       const w = iw * s;
       const h = ih * s;
-      setRect({ left: (W - w) / 2, top: (H - h) / 2, width: w, height: h });
+      const left = (W - w) / 2;
+      const top = (H - h) / 2;
+      setRect({ left: ox + left, top: oy + top, width: w, height: h });
+      // Vertical frames: round the picture's own corners (the element itself spans the letterbox).
+      m.style.clipPath = portraitOf(iw, ih) ? `inset(${top}px ${W - w - left}px ${H - h - top}px ${left}px round 14px)` : '';
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -325,6 +333,8 @@ function Workspace({ adapter, data, version, reload, setData }) {
     );
 
   const media = renderMedia(version, mediaRef, mediaError);
+  // Vertical video and photos play in a portrait window over a soft, blurred copy of the frame.
+  const tall = visual && !mediaError ? portraitOf(version.width, version.height) : null;
   const wm = visual && !mediaError ? adapter.watermark?.() : null;
   const annoShapes = draw.on ? draw.shapes : showAnno && selected?.annotation ? selected.annotation.shapes : null;
   const statusEditable = adapter.role === 'owner';
@@ -358,8 +368,12 @@ function Workspace({ adapter, data, version, reload, setData }) {
     <div class="player-body">
       <div class="stage-col">
         <div class=${cls('stage', draw.on && 'drawing', area.on && 'marking')} ref=${stageRef}>
-          <div class="media-box" onClick=${(e) => !draw.on && !area.on && e.target.closest('.media-box') && timed && togglePlay()}>
+          <div class=${cls('media-box', tall && 'tall')} onClick=${(e) => !draw.on && !area.on && e.target.closest('.media-box') && timed && togglePlay()}>
+            ${tall && version.thumb && html`<div class="stage-ambient" style=${`background-image:url(${version.thumb})`} aria-hidden="true"></div>`}
             ${media}
+            ${tall && rect && html`<div class="v-frame" style=${`left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`} aria-hidden="true">
+              <span class="v-frame-tag">${tall.label}</span>
+            </div>`}
             ${version.playable && html`<${AnnotationLayer} rect=${rect} shapes=${annoShapes} editable=${draw.on} tool=${draw.tool} color=${draw.color}
               onChange=${(shapes) => setDraw((d) => ({ ...d, shapes }))} />`}
             ${visual && html`<${AreaMarkers} rect=${rect} comments=${comments} nums=${areaNums} clock=${clock} fps=${fps} timed=${timed}

@@ -59,12 +59,20 @@ const importMap = JSON.stringify({
   },
 });
 const importMapHash = crypto.createHash('sha256').update(importMap).digest('base64');
-const indexHtml = fs.readFileSync(path.join(pub, 'index.html'), 'utf8').replace('<!--IMPORTMAP-->', `<script type="importmap">${importMap}</script>`);
+const fontLink = config.adobeFontsKit ? `<link rel="stylesheet" href="https://use.typekit.net/${config.adobeFontsKit}.css">\n  ` : '';
+const indexHtml = fs
+  .readFileSync(path.join(pub, 'index.html'), 'utf8')
+  .replace('<!--IMPORTMAP-->', `<script type="importmap">${importMap}</script>`)
+  .replace('<link rel="stylesheet" href="/css/app.css">', `${fontLink}<link rel="stylesheet" href="/css/app.css">`);
+// Adobe Fonts: the stylesheet comes from use.typekit.net, which imports a page-view counter from p.typekit.net.
+const fontStyle = config.adobeFontsKit ? ' https://use.typekit.net https://p.typekit.net' : '';
+const fontSrc = config.adobeFontsKit ? "font-src 'self' https://use.typekit.net" : "font-src 'self'";
 const googleOrigins = [...new Set(['https://www.googleapis.com', new URL(config.googleApiBase).origin])].join(' ');
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'sha256-${importMapHash}'`,
-  "style-src 'self' 'unsafe-inline'",
+  `style-src 'self' 'unsafe-inline'${fontStyle}`,
+  fontSrc,
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   `connect-src 'self' ${googleOrigins}`,
