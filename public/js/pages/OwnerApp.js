@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, api, useStore, route, navigate, toast, toastError, fmtBytes, cls, STATUSES, timeAgo, fullDate, prefs, setPrefs, me, DASH_SECTIONS, useMedia } from '../lib.js';
 import { Icon } from '../icons.js';
 import { openMenu, promptDialog, confirmDialog, Spinner, EmptyState, Avatar, StatusPill, kindIcon, openDialog, ModalHeader } from '../components/ui.js';
-import { AssetGrid, sortItems, SORT_LABELS, useFileDrop } from '../components/Browser.js';
+import { AssetGrid, sortItems, SORT_LABELS, useFileDrop, animateOut } from '../components/Browser.js';
 import { ReviewPlayer } from '../components/Player.js';
 import { ComparePage } from '../components/Compare.js';
-import { UploadTray } from '../components/UploadTray.js';
+import { UploadTray, TransfersButton } from '../components/UploadTray.js';
 import { openShareDialog, openLinksManager, pickFolder, openVersionManager } from '../components/Dialogs.js';
 import { Bell, NotificationsPage, NotificationsPanel, setUnread } from '../components/Notifications.js';
 import { SettingsPage, DashboardLayoutEditor } from './Settings.js';
-import { queueUploads, onUploaded } from '../uploader.js';
+import { queueUploads, onUploaded, uploadStore } from '../uploader.js';
 import { uploadItems, pickFolderFromComputer } from '../folderUpload.js';
 
 const overviewStore = { listeners: new Set(), data: null };
@@ -129,7 +129,7 @@ function Sidebar({ projectId, session, trash }) {
 
   return html`<aside class=${cls('sidebar', collapsed && 'collapsed')}>
     <div class="side-top">
-      <a class="brand" href="/" title="Home"><img src="/favicon.svg" alt="" width="26" height="26" /><span class="brand-name">Cutroom</span></a>
+      <a class="brand" href="/" title="Home"><img src="/icon-96.png" alt="" width="26" height="26" /><span class="brand-name">Cutroom</span></a>
       <${Bell} />
     </div>
     <div class="side-section">
@@ -156,6 +156,7 @@ function Sidebar({ projectId, session, trash }) {
       </nav>
     </div>
     <div class="side-foot">
+      <${TransfersButton} collapsed=${collapsed} />
       ${st &&
       html`<div class="storage side-hide-c" title="Your Cutroom storage allowance">
         <div class="storage-row"><span>Storage</span><span>${fmtBytes(st.used + st.reserved)} / ${fmtBytes(st.limit)}</span></div>
@@ -372,6 +373,7 @@ function ProjectView({ projectId, folderId }) {
   const files = useStore(prefs).files;
   const setFiles = (v) => setPrefs((cur) => ({ ...cur, files: { ...cur.files, ...v } }));
   const reqRef = useRef(0);
+  const transfers = useStore(uploadStore);
 
   // Files picked for a review link. Kept while you move between folders of this project.
   const [sel, setSel] = useState(() => new Map()); // asset id -> name
@@ -433,16 +435,20 @@ function ProjectView({ projectId, folderId }) {
   if (!data) return html`<div class="page-center"><${Spinner} size=${28} /></div>`;
 
   const project = data.project;
-  const act = async (fn, okMsg) => {
+  // leaving: cards ("a:id" / "f:id") that fade out once the change succeeds, before the grid reloads.
+  const act = async (fn, okMsg, leaving = []) => {
     try {
       await fn();
+      const anims = await Promise.all(leaving.map(animateOut));
       if (okMsg) toast(okMsg, 'success');
       await load();
+      anims.forEach((a) => a?.cancel());
       refreshOverview();
     } catch (e) {
       toastError(e);
     }
   };
+  const here = (fid) => (fid ?? null) === (folderId ?? null);
 
   const dnd = {
     onFilesToFolder: async (read, fid) => uploadTree(await read(), fid),
@@ -450,8 +456,8 @@ function ProjectView({ projectId, folderId }) {
       upload(files, { assetId: a.id });
       toast(`Uploading as a new version of “${a.name}”`);
     },
-    onStack: (src, target) => act(() => api(`/api/assets/${target.id}/stack`, { method: 'POST', body: { sourceId: src.id } }), `Stacked “${src.name}” on top as a new version`),
-    onMoveToFolder: (aid, fid) => act(() => api(`/api/assets/${aid}`, { method: 'PATCH', body: { folderId: fid } }), 'Moved'),
+    onStack: (src, target) => act(() => api(`/api/assets/${target.id}/stack`, { method: 'POST', body: { sourceId: src.id } }), `Stacked “${src.name}” on top as a new version`, ['a:' + src.id]),
+    onMoveToFolder: (aid, fid) => act(() => api(`/api/assets/${aid}`, { method: 'PATCH', body: { folderId: fid } }), 'Moved', here(fid) ? [] : ['a:' + aid]),
   };
 
   const assetMenu = (e, a, pos) =>
@@ -469,7 +475,7 @@ function ProjectView({ projectId, folderId }) {
           } },
         { label: 'Move to…', icon: 'move', onClick: async () => {
             const r = await pickFolder({ projectId, projectName: project.name, current: a.folderId });
-            if (r) act(() => api(`/api/assets/${a.id}`, { method: 'PATCH', body: { folderId: r.folderId } }), 'Moved');
+            if (r) act(() => api(`/api/assets/${a.id}`, { method: 'PATCH', body: { folderId: r.folderId } }), 'Moved', here(r.folderId) ? [] : ['a:' + a.id]);
           } },
         { label: 'Download', icon: 'download', onClick: async () => {
             const d = await api(`/api/assets/${a.id}`);
@@ -482,7 +488,7 @@ function ProjectView({ projectId, folderId }) {
         { divider: true },
         { label: 'Delete', icon: 'trash', danger: true, onClick: async () => {
             if (await confirmDialog({ title: `Delete “${a.name}”?`, message: `${a.versionCount > 1 ? `All ${a.versionCount} versions` : 'The file'} and every comment will be deleted. Files go to your Google Drive trash.`, confirmLabel: 'Delete', danger: true }))
-              act(() => api(`/api/assets/${a.id}`, { method: 'DELETE' }), 'Deleted');
+              act(() => api(`/api/assets/${a.id}`, { method: 'DELETE' }), 'Deleted', ['a:' + a.id]);
           } },
       ],
       pos || { align: 'right' }
@@ -500,12 +506,12 @@ function ProjectView({ projectId, folderId }) {
           } },
         { label: 'Move to…', icon: 'move', onClick: async () => {
             const r = await pickFolder({ projectId, projectName: project.name, current: f.parentId, excludeId: f.id });
-            if (r) act(() => api(`/api/folders/${f.id}`, { method: 'PATCH', body: { parentId: r.folderId } }), 'Moved');
+            if (r) act(() => api(`/api/folders/${f.id}`, { method: 'PATCH', body: { parentId: r.folderId } }), 'Moved', here(r.folderId) ? [] : ['f:' + f.id]);
           } },
         { divider: true },
         { label: 'Delete folder', icon: 'trash', danger: true, onClick: async () => {
             if (await confirmDialog({ title: `Delete “${f.name}”?`, message: 'Everything inside this folder will be deleted, including all versions and comments.', confirmLabel: 'Delete folder', danger: true }))
-              act(() => api(`/api/folders/${f.id}`, { method: 'DELETE' }), 'Folder deleted');
+              act(() => api(`/api/folders/${f.id}`, { method: 'DELETE' }), 'Folder deleted', ['f:' + f.id]);
           } },
       ],
       pos || { align: 'right' }
@@ -536,6 +542,14 @@ function ProjectView({ projectId, folderId }) {
   const assets = sortItems(data.assets, sort).filter((a) => !q || a.name.toLowerCase().includes(q));
   const crumbs = [{ id: null, name: project.name }, ...data.path];
   const current = crumbs[crumbs.length - 1];
+
+  // Uploads into this folder show in the grid as they happen: new files as small tiles that grow
+  // into cards, new versions as a progress bar over the card they belong to.
+  const shownIds = new Set(data.assets.map((a) => a.id));
+  const mine = transfers.filter((u) => u.projectId === projectId && here(u.folderId));
+  const pending = q ? [] : mine.filter((u) => u.newAsset && !(u.assetId && shownIds.has(u.assetId)));
+  const versionUploads = new Map(mine.filter((u) => !u.newAsset && u.status !== 'done' && u.status !== 'failed').map((u) => [u.assetId, u]));
+  const fresh = new Set(mine.filter((u) => u.newAsset && u.status === 'done').map((u) => u.assetId));
 
   const selection = {
     active: selecting,
@@ -612,7 +626,7 @@ function ProjectView({ projectId, folderId }) {
       </div>
     </div>
     <div class="content">
-      ${folders.length + assets.length === 0
+      ${folders.length + assets.length + pending.length === 0
         ? q
           ? html`<p class="muted-text center-pad">Nothing matches “${query}”.</p>`
           : html`<button class="dropzone" onClick=${async () => upload(await pickFiles())}>
@@ -621,7 +635,7 @@ function ProjectView({ projectId, folderId }) {
               <p>or click to choose files. Folders keep their subfolders. Drop a file onto an existing card to add it as a new version.</p>
             </button>`
         : html`<${AssetGrid} folders=${folders} assets=${assets} size=${files.view === 'list' ? 'list' : files.size} folderHref=${(id) => `/p/${projectId}?f=${id}`} assetHref=${(id) => assetHref(id)}
-            dnd=${dnd} assetMenu=${assetMenu} folderMenu=${folderMenu} selection=${selection} />`}
+            dnd=${dnd} assetMenu=${assetMenu} folderMenu=${folderMenu} selection=${selection} pending=${pending} uploads=${versionUploads} fresh=${fresh} />`}
     </div>
     ${selecting &&
     html`<div class="select-bar" role="toolbar" aria-label="Selected files">
@@ -787,6 +801,10 @@ function ownerAdapter(session) {
     addComment: (vid, body) => api(`/api/versions/${vid}/comments`, { method: 'POST', body }),
     editComment: (id, body) => api(`/api/comments/${id}`, { method: 'PATCH', body: { body } }),
     deleteComment: (id) => api(`/api/comments/${id}`, { method: 'DELETE' }),
+    likeComment: (id) => api(`/api/comments/${id}/like`, { method: 'POST' }),
+    uploader: () => ({ name: me.get().name || session.ownerName || 'You', avatar: me.get().avatar }),
+    saveNote: (vid, note) => api(`/api/versions/${vid}`, { method: 'PATCH', body: { note } }),
+    watermark: () => null,
     setCompleted: (id, completed) => api(`/api/comments/${id}`, { method: 'PATCH', body: { completed } }),
     markSeen: (vid) => api(`/api/versions/${vid}/seen`, { method: 'POST' }).then(refreshOverview),
     setStatus: (aid, status) => api(`/api/assets/${aid}`, { method: 'PATCH', body: { status } }),

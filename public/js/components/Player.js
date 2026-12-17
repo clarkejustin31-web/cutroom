@@ -325,6 +325,7 @@ function Workspace({ adapter, data, version, reload, setData }) {
     );
 
   const media = renderMedia(version, mediaRef, mediaError);
+  const wm = visual && !mediaError ? adapter.watermark?.() : null;
   const annoShapes = draw.on ? draw.shapes : showAnno && selected?.annotation ? selected.annotation.shapes : null;
   const statusEditable = adapter.role === 'owner';
 
@@ -368,6 +369,7 @@ function Workspace({ adapter, data, version, reload, setData }) {
             ${area.on && !area.draft && html`<div class="area-hint"><${Icon} name="select" size=${15} />Drag to mark an area, or click to drop a pin<span class="area-hint-esc">Esc to cancel</span></div>`}
             ${area.on && html`<${AreaComposer} adapter=${adapter} version=${version} rect=${rect} draft=${area.draft} timed=${timed}
               clock=${clock} fps=${fps} tcMode=${tcMode} rangeIn=${rangeIn} onCancel=${stopArea} onPosted=${areaPosted} />`}
+            ${wm && html`<${Watermark} wm=${wm} rect=${rect} />`}
             ${buffering && playing && html`<div class="stage-spinner"><${Spinner} size=${36} /></div>`}
             ${!playing && !started && timed && version.playable && !draw.on && !area.on && !mediaError && html`<button class="big-play" onClick=${(e) => (e.stopPropagation(), togglePlay())} aria-label="Play"><${Icon} name="play" size=${30} /></button>`}
           </div>
@@ -382,8 +384,19 @@ function Workspace({ adapter, data, version, reload, setData }) {
       <${CommentsPanel} adapter=${adapter} version=${version} comments=${comments} reload=${loadComments} timed=${timed && version.playable}
         clock=${clock} fps=${fps} tcMode=${tcMode} selectedId=${selectedId} onSelect=${selectComment} pause=${pause}
         draw=${draw} setDraw=${setDraw} startDrawing=${startDrawing} rangeIn=${rangeIn} setRangeIn=${setRangeIn}
-        canDraw=${visual} areaOn=${area.on} toggleArea=${toggleArea} areaNums=${areaNums} hoverId=${hoverId} setHoverId=${setHoverId} />
+        canDraw=${visual} areaOn=${area.on} toggleArea=${toggleArea} areaNums=${areaNums} hoverId=${hoverId} setHoverId=${setHoverId}
+        versionCount=${versions.length} reloadAsset=${reload} />
     </div>
+  </div>`;
+}
+
+// Drawn over the picture for reviewers when the link asks for it, so a screen recording shows
+// who watched, when and from where. It sits inside the picture area and goes fullscreen with it.
+function Watermark({ wm, rect }) {
+  const style = rect ? `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` : 'inset:0';
+  return html`<div class="watermark" style=${style} aria-hidden="true">
+    <div class="wm-id"><div>${wm.name}</div><div>${wm.date}</div>${wm.ip && html`<div>${wm.ip}</div>`}</div>
+    <div class="wm-text">${wm.text}</div>
   </div>`;
 }
 
@@ -507,7 +520,9 @@ function Timeline({ clock, duration, fps, tcMode, seek, pause, comments, selecte
         return html`<button key=${c.id} class=${cls('marker', c.id === selectedId && 'active', c.completed && 'done', c.isOwner && 'owner')}
           style=${`left:${left}%;${width ? `width:${width}%` : ''}`} data-range=${width ? '1' : undefined}
           onClick=${() => onSelect(c)} title=${`${c.authorName}: ${c.body}`}>
-          <span class="marker-dot" style=${`background:${markerColor(c)}`}>${(c.authorName || '?')[0].toUpperCase()}</span>
+          <span class=${cls('marker-dot', c.authorAvatar && 'has-photo')} style=${`background:${markerColor(c)}`}>${c.authorAvatar
+            ? html`<img src=${c.authorAvatar} alt="" draggable="false" />`
+            : (c.authorName || '?')[0].toUpperCase()}</span>
         </button>`;
       })}
     </div>

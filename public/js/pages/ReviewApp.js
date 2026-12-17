@@ -105,7 +105,8 @@ export function ReviewApp({ token }) {
     const key = reviewerKey();
     const rapi = async (path, opts = {}) => {
       try {
-        return await api(`/api/r/${token}${path}`, { ...opts, headers: { 'x-reviewer-key': key } });
+        const name = getMe()?.name;
+        return await api(`/api/r/${token}${path}`, { ...opts, headers: { 'x-reviewer-key': key, ...(name ? { 'x-reviewer-name': encodeURIComponent(name) } : {}) } });
       } catch (e) {
         if (e.data?.needPassword) loadShare();
         throw e;
@@ -129,6 +130,12 @@ export function ReviewApp({ token }) {
       addComment: (vid, body) => rapi(`/versions/${vid}/comments`, { method: 'POST', body: { ...body, authorName: who().name, authorEmail: who().email } }),
       editComment: (id, body) => rapi(`/comments/${id}`, { method: 'PATCH', body: { body } }),
       deleteComment: (id) => rapi(`/comments/${id}`, { method: 'DELETE' }),
+      likeComment: async (id) => {
+        if (!(await ensureIdentity())) throw new Error('cancelled');
+        return rapi(`/comments/${id}/like`, { method: 'POST' });
+      },
+      uploader: () => share.owner || { name: 'Owner', avatar: null },
+      watermark: () => share.watermark && { name: getMe()?.name || 'Guest viewer', date: new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }), ip: share.watermark.ip, text: share.watermark.text },
       setStatus: async (aid, status) => {
         if (!(await ensureIdentity())) throw new Error('cancelled');
         return rapi(`/assets/${aid}/status`, { method: 'POST', body: { status, authorName: who().name, authorEmail: who().email } });
@@ -176,7 +183,7 @@ function ThemeToggle() {
 
 function ReviewHeader({ share, me, onMe }) {
   return html`<header class="review-head">
-    <div class="rh-left"><img src="/favicon.svg" alt="" width="22" height="22" /><span class="rh-title">${share ? share.title : 'Cutroom'}</span>${share && share.title !== share.projectName && html`<span class="muted-text small">${share.projectName}</span>`}</div>
+    <div class="rh-left"><img src="/icon-96.png" alt="" width="22" height="22" /><span class="rh-title">${share ? share.title : 'Cutroom'}</span>${share && share.title !== share.projectName && html`<span class="muted-text small">${share.projectName}</span>`}</div>
     ${share &&
     html`<div class="rh-right">
       <${ThemeToggle} />

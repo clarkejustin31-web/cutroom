@@ -7,7 +7,7 @@ import { GB, httpError, newId, cleanName, baseName } from '../util.js';
 import {
   STATUSES, getProject, getFolder, getAsset, getVersion, getComment, folderChain, descendantFolderIds,
   listAssets, listFolders, versionList, commentList, cleanCommentInput, renumber, removeFilesLater,
-  touchAsset, touchProject, storageSummary, storageLimit, assetCardById,
+  touchAsset, touchProject, storageSummary, storageLimit, assetCardById, toggleLike,
 } from '../model.js';
 import {
   autoDeleteSettings, cleanupState, markReminderSeen, moveToTrash, restoreFromTrash, deleteForever, trashList,
@@ -333,6 +333,7 @@ owner.post('/versions/:id/unstack', (req, res) => {
 
 owner.patch('/versions/:id', (req, res) => {
   const v = getVersion(req.params.id);
+  if (req.body.note !== undefined) q.run('UPDATE versions SET note = ? WHERE id = ?', String(req.body.note || '').trim().slice(0, 4000) || null, v.id);
   if (req.body.fps !== undefined) {
     const fps = Number(req.body.fps);
     if (!(fps > 1 && fps < 1000)) throw httpError(400, 'Invalid frame rate');
@@ -399,6 +400,12 @@ owner.patch('/comments/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+owner.post('/comments/:id/like', (req, res) => {
+  const c = getComment(req.params.id);
+  if (c.kind !== 'comment') throw httpError(400, 'Only comments can be liked');
+  res.json({ liked: toggleLike(c.id, 'owner', ownerName()) });
+});
+
 owner.delete('/comments/:id', (req, res) => {
   const c = getComment(req.params.id);
   q.run('DELETE FROM comments WHERE id = ?', c.id);
@@ -437,6 +444,8 @@ function shareOut(s) {
     allowComments: !!s.allow_comments,
     allowApprove: !!s.allow_approve,
     showVersions: !!s.show_versions,
+    watermark: !!s.watermark,
+    watermarkText: s.watermark_text || '',
     disabled: !!s.disabled,
     views: s.views,
     lastViewedAt: s.last_viewed_at,
@@ -456,9 +465,10 @@ function shareFields(b, existing) {
   if (b.name !== undefined) out.name = cleanName(b.name, 'Review link');
   if (b.password !== undefined) out.password_hash = b.password ? hashPassword(b.password) : null;
   if (b.expiresAt !== undefined) out.expires_at = b.expiresAt ? Number(b.expiresAt) : null;
-  for (const [k, col] of [['allowDownload', 'allow_download'], ['allowComments', 'allow_comments'], ['allowApprove', 'allow_approve'], ['showVersions', 'show_versions'], ['disabled', 'disabled']]) {
+  for (const [k, col] of [['allowDownload', 'allow_download'], ['allowComments', 'allow_comments'], ['allowApprove', 'allow_approve'], ['showVersions', 'show_versions'], ['watermark', 'watermark'], ['disabled', 'disabled']]) {
     if (b[k] !== undefined) out[col] = b[k] ? 1 : 0;
   }
+  if (b.watermarkText !== undefined) out.watermark_text = cleanName(b.watermarkText, '').slice(0, 80) || null;
   return { ...existing, ...out };
 }
 
@@ -480,13 +490,13 @@ owner.post('/shares', (req, res) => {
     targetId = b.targetId;
     if (getAsset(targetId).project_id !== p.id) throw httpError(400, 'Asset is in another project');
   } else if (scope !== 'project') throw httpError(400, 'Unknown share scope');
-  const f = shareFields(b, { name: 'Review link', password_hash: null, expires_at: null, allow_download: 1, allow_comments: 1, allow_approve: 1, show_versions: 1, disabled: 0 });
+  const f = shareFields(b, { name: 'Review link', password_hash: null, expires_at: null, allow_download: 1, allow_comments: 1, allow_approve: 1, show_versions: 1, watermark: 0, watermark_text: null, disabled: 0 });
   const id = newId();
   tx(() => {
     q.run(
-      `INSERT INTO shares(id, token, project_id, scope, target_id, name, password_hash, expires_at, allow_download, allow_comments, allow_approve, show_versions, disabled, created_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, Date.now()
+      `INSERT INTO shares(id, token, project_id, scope, target_id, name, password_hash, expires_at, allow_download, allow_comments, allow_approve, show_versions, watermark, watermark_text, disabled, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, newId(18), p.id, scope, targetId, f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.watermark, f.watermark_text, f.disabled, Date.now()
     );
     assetIds?.forEach((aid, i) => q.run('INSERT INTO share_assets(share_id, asset_id, position) VALUES(?, ?, ?)', id, aid, i));
   });
@@ -499,8 +509,8 @@ owner.patch('/shares/:id', (req, res) => {
   if (!s) throw httpError(404, 'Review link not found');
   const f = shareFields(req.body, s);
   q.run(
-    'UPDATE shares SET name = ?, password_hash = ?, expires_at = ?, allow_download = ?, allow_comments = ?, allow_approve = ?, show_versions = ?, disabled = ? WHERE id = ?',
-    f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.disabled, s.id
+    'UPDATE shares SET name = ?, password_hash = ?, expires_at = ?, allow_download = ?, allow_comments = ?, allow_approve = ?, show_versions = ?, watermark = ?, watermark_text = ?, disabled = ? WHERE id = ?',
+    f.name, f.password_hash, f.expires_at, f.allow_download, f.allow_comments, f.allow_approve, f.show_versions, f.watermark, f.watermark_text, f.disabled, s.id
   );
   res.json({ share: shareOut(q.get('SELECT * FROM shares WHERE id = ?', s.id)) });
 });

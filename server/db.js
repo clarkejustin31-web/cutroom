@@ -130,6 +130,15 @@ CREATE TABLE IF NOT EXISTS uploads (
   created_at INTEGER NOT NULL
 );
 
+-- Thumbs-up on comments. liker_key is a reviewer's key hash, or 'owner'.
+CREATE TABLE IF NOT EXISTS comment_likes (
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  liker_key TEXT NOT NULL,
+  liker_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (comment_id, liker_key)
+);
+
 -- A reviewer's optional photo, tied to the private key kept in their browser.
 CREATE TABLE IF NOT EXISTS reviewer_profiles (
   id TEXT PRIMARY KEY,
@@ -169,6 +178,15 @@ for (const [col, def] of [
 ]) {
   if (!projectCols.has(col)) db.exec(`ALTER TABLE projects ADD COLUMN ${col} ${def}`);
 }
+// Audio waveform for cards: up to 128 bar heights (0-100), comma separated.
+const versionCols = new Set(db.prepare('PRAGMA table_info(versions)').all().map((c) => c.name));
+if (!versionCols.has('peaks')) db.exec('ALTER TABLE versions ADD COLUMN peaks TEXT');
+// The uploader's note on a version ("First cut, rough colour pass…"), shown to reviewers.
+if (!versionCols.has('note')) db.exec('ALTER TABLE versions ADD COLUMN note TEXT');
+// Watermark drawn over the picture for reviewers: viewer's name, date, address and this line.
+const shareCols = new Set(db.prepare('PRAGMA table_info(shares)').all().map((c) => c.name));
+if (!shareCols.has('watermark')) db.exec('ALTER TABLE shares ADD COLUMN watermark INTEGER NOT NULL DEFAULT 0');
+if (!shareCols.has('watermark_text')) db.exec('ALTER TABLE shares ADD COLUMN watermark_text TEXT');
 const commentCols = new Set(db.prepare('PRAGMA table_info(comments)').all().map((c) => c.name));
 if (!commentCols.has('area')) db.exec('ALTER TABLE comments ADD COLUMN area TEXT');
 // Projects without a recorded activity date get their latest known change.

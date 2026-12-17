@@ -12,12 +12,14 @@ const MAX_PARALLEL = 2;
 const update = (id, patch) => uploadStore.set((list) => list.map((u) => (u.id === id ? { ...u, ...patch } : u)));
 const get = (id) => uploadStore.get().find((u) => u.id === id);
 
-export function queueUploads(files, { projectId, folderId = null, assetId = null }) {
+// batch: { id, name } when the files came from one uploaded folder, so the transfers panel shows one row for them.
+export function queueUploads(files, { projectId, folderId = null, assetId = null, batch = null }) {
   const items = [...files].filter((f) => f.size > 0);
   if (!items.length) return toast('Those files are empty', 'error');
   uploadStore.set((list) => [
     ...list,
-    ...items.map((file) => ({ id: ++seq, file, name: file.name, size: file.size, projectId, folderId, assetId, status: 'queued', loaded: 0, speed: 0 })),
+    // newAsset: this upload makes a new file card (not a new version of an existing one).
+    ...items.map((file) => ({ id: ++seq, file, name: file.name, size: file.size, projectId, folderId, assetId, newAsset: !assetId, batch, status: 'queued', loaded: 0, speed: 0 })),
   ]);
   pump();
 }
@@ -179,7 +181,7 @@ async function run(id) {
     const probe = await Promise.race([metaPromise, sleep(20000).then(() => ({ meta: { playable: true } }))]);
     const done = await api(`/api/uploads/${init.uploadId}/complete`, {
       method: 'POST',
-      body: { fileId, meta: probe.meta, thumb: probe.thumb, filmstrip: probe.filmstrip, filmstripFrames: probe.filmstripFrames },
+      body: { fileId, meta: probe.meta, thumb: probe.thumb, filmstrip: probe.filmstrip, filmstripFrames: probe.filmstripFrames, peaks: probe.peaks },
     });
     update(id, { status: 'done', assetId: done.asset.id, doneAt: Date.now() });
     listeners.forEach((f) => f({ projectId: item.projectId, folderId: item.folderId, asset: done.asset }));
@@ -260,13 +262,38 @@ async function probeAudio(file) {
   a.src = url;
   try {
     await waitFor(a, 'loadedmetadata', 15000);
-    return { meta: { kind: 'audio', duration: isFinite(a.duration) ? a.duration : null, playable: true } };
+    const peaks = await audioPeaks(file).catch(() => null);
+    return { meta: { kind: 'audio', duration: isFinite(a.duration) ? a.duration : null, playable: true }, peaks };
   } catch {
     return { meta: { kind: 'audio', playable: false } };
   } finally {
     a.removeAttribute('src');
     URL.revokeObjectURL(url);
   }
+}
+
+// Bar heights (0-100) for the waveform on audio cards. Decoding needs the whole file in memory,
+// so very large files get no waveform.
+async function audioPeaks(file, bars = 64) {
+  if (file.size > 150 * 1024 * 1024) return null;
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!Offline) return null;
+  const ctx = new Offline(1, 1, 44100);
+  const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+  const chans = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+  const per = Math.max(1, Math.floor(buf.length / bars));
+  const stride = Math.max(1, Math.floor(per / 4000)); // sample each bar, don't read every value
+  const raw = [];
+  for (let b = 0; b < bars; b++) {
+    let peak = 0;
+    for (let i = b * per, end = Math.min(buf.length, i + per); i < end; i += stride) {
+      for (const d of chans) peak = Math.max(peak, Math.abs(d[i]));
+    }
+    raw.push(peak);
+  }
+  const max = Math.max(...raw);
+  if (!(max > 0)) return null;
+  return raw.map((v) => Math.round(Math.sqrt(v / max) * 100)); // sqrt lifts quiet passages so they stay visible
 }
 
 async function probeVideo(file) {

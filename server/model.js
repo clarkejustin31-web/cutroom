@@ -56,7 +56,7 @@ export function descendantFolderIds(folderId) {
 // ---------- listings ----------
 const ASSET_SELECT = `
 SELECT a.*, v.id AS v_id, v.position AS v_pos, v.kind, v.duration, v.size AS v_size, v.width, v.height, v.mime,
-  v.file_name, v.playable, v.filmstrip_frames, v.thumb IS NOT NULL AS has_thumb, v.filmstrip IS NOT NULL AS has_strip,
+  v.file_name, v.playable, v.filmstrip_frames, v.peaks, v.thumb IS NOT NULL AS has_thumb, v.filmstrip IS NOT NULL AS has_strip,
   (SELECT COUNT(*) FROM versions x WHERE x.asset_id = a.id) AS version_count,
   (SELECT COALESCE(SUM(x.size), 0) FROM versions x WHERE x.asset_id = a.id) AS total_size,
   (SELECT COUNT(*) FROM comments c WHERE c.version_id = v.id AND c.kind = 'comment') AS comment_count,
@@ -99,27 +99,41 @@ export function assetCard(r) {
       thumb: r.has_thumb ? signedUrl('thumb', r.v_id) : null,
       filmstrip: r.has_strip ? signedUrl('filmstrip', r.v_id) : null,
       filmstripFrames: r.filmstrip_frames || 0,
+      peaks: r.peaks ? r.peaks.split(',').map(Number) : null,
     },
   };
 }
+
+// Up to three thumbnails for a folder card's mosaic: the newest files' current versions only,
+// so a link that hides older versions never shows them here either.
+const folderCoverIds = (folderId) =>
+  q
+    .all(
+      `SELECT v.id FROM assets a JOIN versions v ON v.asset_id = a.id AND v.position = (SELECT MAX(position) FROM versions WHERE asset_id = a.id)
+        WHERE a.folder_id = ? AND v.thumb IS NOT NULL ORDER BY a.updated_at DESC LIMIT 3`,
+      folderId
+    )
+    .map((r) => r.id);
 
 export function listFolders(projectId, parentId) {
   return q
     .all(
       `SELECT f.id, f.name, f.parent_id, f.created_at,
-        (SELECT COUNT(*) FROM assets a WHERE a.folder_id = f.id) + (SELECT COUNT(*) FROM folders g WHERE g.parent_id = f.id) AS item_count,
-        (SELECT v.id FROM assets a JOIN versions v ON v.asset_id = a.id WHERE a.folder_id = f.id AND v.thumb IS NOT NULL ORDER BY a.updated_at DESC, v.position DESC LIMIT 1) AS cover_id
+        (SELECT COUNT(*) FROM assets a WHERE a.folder_id = f.id) + (SELECT COUNT(*) FROM folders g WHERE g.parent_id = f.id) AS item_count
        FROM folders f WHERE f.project_id = ? AND f.parent_id IS ? ORDER BY f.name COLLATE NOCASE`,
       projectId,
       parentId ?? null
     )
-    .map((f) => ({ id: f.id, name: f.name, parentId: f.parent_id, itemCount: f.item_count, cover: f.cover_id ? signedUrl('thumb', f.cover_id) : null }));
+    .map((f) => {
+      const covers = folderCoverIds(f.id).map((id) => signedUrl('thumb', id));
+      return { id: f.id, name: f.name, parentId: f.parent_id, itemCount: f.item_count, cover: covers[0] || null, covers };
+    });
 }
 
 export function versionList(assetId, { download = false, share = null } = {}) {
   return q
     .all(
-      `SELECT v.id, v.asset_id, v.position, v.file_name, v.mime, v.kind, v.size, v.duration, v.width, v.height, v.fps, v.playable, v.created_at,
+      `SELECT v.id, v.asset_id, v.position, v.file_name, v.mime, v.kind, v.size, v.duration, v.width, v.height, v.fps, v.playable, v.created_at, v.note,
         v.thumb IS NOT NULL AS has_thumb, v.filmstrip IS NOT NULL AS has_strip, v.filmstrip_frames,
         (SELECT COUNT(*) FROM comments c WHERE c.version_id = v.id AND c.kind = 'comment' AND c.parent_id IS NULL) AS comment_count
        FROM versions v WHERE v.asset_id = ? ORDER BY v.position`,
@@ -143,6 +157,7 @@ export function versionOut(v, { download = false, share = null } = {}) {
     fps: v.fps,
     playable: !!v.playable,
     createdAt: v.created_at,
+    note: v.note || '',
     commentCount: v.comment_count ?? 0,
     src: signedUrl('media', v.id, { share }),
     thumb: v.has_thumb ? signedUrl('thumb', v.id) : null,
@@ -154,6 +169,17 @@ export function versionOut(v, { download = false, share = null } = {}) {
 
 export function commentList(versionId, { forOwner = false, reviewerHash = null } = {}) {
   const ownerPhoto = ownerAvatarUrl();
+  const me = forOwner ? 'owner' : reviewerHash;
+  const likes = new Map();
+  for (const l of q.all(
+    'SELECT l.comment_id, l.liker_key, l.liker_name FROM comment_likes l JOIN comments c ON c.id = l.comment_id WHERE c.version_id = ? ORDER BY l.created_at',
+    versionId
+  )) {
+    if (!likes.has(l.comment_id)) likes.set(l.comment_id, { names: [], mine: false });
+    const e = likes.get(l.comment_id);
+    e.names.push(l.liker_name);
+    if (me && l.liker_key === me) e.mine = true;
+  }
   return q.all(
     `SELECT c.*, rp.id AS avatar_id, rp.updated_at AS avatar_at FROM comments c
        LEFT JOIN reviewer_profiles rp ON rp.key_hash = c.author_key AND rp.avatar IS NOT NULL AND c.is_owner = 0
@@ -178,7 +204,18 @@ export function commentList(versionId, { forOwner = false, reviewerHash = null }
     createdAt: c.created_at,
     updatedAt: c.updated_at,
     mine: forOwner ? !!c.is_owner : !!reviewerHash && c.author_key === reviewerHash,
+    likes: likes.get(c.id)?.names.length || 0,
+    likedBy: likes.get(c.id)?.names || [],
+    liked: !!likes.get(c.id)?.mine,
   }));
+}
+
+/** Thumbs-up a comment, or take it back. Returns whether it is liked now. */
+export function toggleLike(commentId, key, name) {
+  const had = q.get('SELECT 1 FROM comment_likes WHERE comment_id = ? AND liker_key = ?', commentId, key);
+  if (had) q.run('DELETE FROM comment_likes WHERE comment_id = ? AND liker_key = ?', commentId, key);
+  else q.run('INSERT INTO comment_likes(comment_id, liker_key, liker_name, created_at) VALUES(?, ?, ?, ?)', commentId, key, name, Date.now());
+  return !had;
 }
 
 // ---------- comment validation ----------

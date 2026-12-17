@@ -41,12 +41,12 @@ export function ModalHeader({ title, close, children }) {
   return html`<div class="modal-head"><h2>${title}</h2>${children}<button class="icon-btn" onClick=${() => close(undefined)} aria-label="Close"><${Icon} name="x" /></button></div>`;
 }
 
-export function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
+export function confirmDialog({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
   return openDialog((close) => html`
     <${ModalHeader} title=${title} close=${close} />
     <div class="modal-body"><p class="muted-text">${message}</p></div>
     <div class="modal-foot">
-      <button class="btn" onClick=${() => close(false)}>Cancel</button>
+      <button class="btn" onClick=${() => close(false)}>${cancelLabel}</button>
       <button class=${cls('btn', danger ? 'btn-danger' : 'btn-primary')} autofocus onClick=${() => close(true)}>${confirmLabel}</button>
     </div>`);
 }

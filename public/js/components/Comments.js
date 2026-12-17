@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, useStore, fmtTC, timeAgo, fullDate, cls, toastError, toast } from '../lib.js';
+import { html, useStore, fmtTC, timeAgo, fullDate, cls, toastError, toast, fmtBytes, fmtDuration, fmtFps } from '../lib.js';
 import { Icon } from '../icons.js';
 import { Avatar, openMenu, confirmDialog } from './ui.js';
 import { ANNO_COLORS } from './Annotation.js';
 
-const SORTS = { time: 'Timecode', newest: 'Newest first', oldest: 'Oldest first' };
-const FILTERS = { all: 'All comments', open: 'Open', done: 'Completed' };
+const SORTS = { time: 'Timecode', newest: 'Newest', oldest: 'Oldest' };
+const FILTERS = { all: 'All', open: 'Open', done: 'Completed' };
 
 export function CommentsPanel(p) {
   const { adapter, version, comments, reload, timed, fps, tcMode, selectedId, onSelect, areaNums = {}, hoverId, setHoverId } = p;
   const [sort, setSort] = useState(() => localStorage.getItem('cutroom_sort') || 'time');
   const [filter, setFilter] = useState('all');
+  const [tab, setTab] = useState('comments');
+  const [search, setSearch] = useState(null); // null: search box closed
   const listRef = useRef();
 
   const top = comments.filter((c) => !c.parentId);
   const replies = (id) => comments.filter((c) => c.parentId === id);
-  let shown = top.filter((c) => c.kind === 'event' || filter === 'all' || (filter === 'done' ? c.completed : !c.completed));
+  const q = (search || '').trim().toLowerCase();
+  const hit = (c) => !q || `${c.authorName} ${c.body}`.toLowerCase().includes(q) || replies(c.id).some((r) => `${r.authorName} ${r.body}`.toLowerCase().includes(q));
+  let shown = top.filter((c) => (c.kind === 'event' ? !q : (filter === 'all' || (filter === 'done' ? c.completed : !c.completed)) && hit(c)));
   shown = [...shown].sort((a, b) => {
     if (sort === 'newest') return b.createdAt - a.createdAt;
     if (sort === 'oldest') return a.createdAt - b.createdAt;
@@ -26,51 +30,120 @@ export function CommentsPanel(p) {
   const count = top.filter((c) => c.kind === 'comment').length;
   const open = top.filter((c) => c.kind === 'comment' && !c.completed).length;
 
-  const viewMenu = (e) =>
+  const pick = (title, entries, current, onPick) => (e) =>
+    openMenu(e.currentTarget, [{ header: title }, ...Object.entries(entries).map(([k, label]) => ({ label, checked: current === k, onClick: () => onPick(k) }))]);
+  const exportMenu = (e) =>
     openMenu(
       e.currentTarget,
       [
-        { header: 'Show' },
-        ...Object.entries(FILTERS).map(([k, label]) => ({ label, checked: filter === k, onClick: () => setFilter(k) })),
-        { divider: true },
-        { header: 'Sort by' },
-        ...Object.entries(SORTS).map(([k, label]) => ({ label, checked: sort === k, onClick: () => (localStorage.setItem('cutroom_sort', k), setSort(k)) })),
-        ...(adapter.role === 'owner'
-          ? [
-              { divider: true },
-              { header: 'Export comments' },
-              { label: 'CSV spreadsheet', icon: 'download', onClick: () => adapter.exportComments(version.id, 'csv') },
-              { label: 'Text list', icon: 'download', onClick: () => adapter.exportComments(version.id, 'txt') },
-              { label: 'Resolve markers (EDL, 01:00:00:00)', icon: 'download', onClick: () => adapter.exportComments(version.id, 'edl', '01:00:00:00') },
-              { label: 'Resolve markers (EDL, 00:00:00:00)', icon: 'download', onClick: () => adapter.exportComments(version.id, 'edl', '00:00:00:00') },
-            ]
-          : []),
+        { header: 'Export comments' },
+        { label: 'CSV spreadsheet', icon: 'download', onClick: () => adapter.exportComments(version.id, 'csv') },
+        { label: 'Text list', icon: 'download', onClick: () => adapter.exportComments(version.id, 'txt') },
+        { label: 'Resolve markers (EDL, 01:00:00:00)', icon: 'download', onClick: () => adapter.exportComments(version.id, 'edl', '01:00:00:00') },
+        { label: 'Resolve markers (EDL, 00:00:00:00)', icon: 'download', onClick: () => adapter.exportComments(version.id, 'edl', '00:00:00:00') },
       ],
       { align: 'right' }
     );
 
   return html`<aside class="comments-panel">
-    <div class="cp-head">
-      <div><h2>Comments</h2><span class="muted-text small">${count ? `${open} open · ${count} total` : `V${version.number}`}</span></div>
-      <button class="btn btn-sm btn-quiet" onClick=${viewMenu}>${FILTERS[filter]}<${Icon} name="chevDown" size=${14} /></button>
+    <${VersionNote} adapter=${adapter} version=${version} comments=${comments} reload=${p.reloadAsset} />
+    <div class="cp-tabs" role="tablist">
+      <button role="tab" aria-selected=${tab === 'comments'} class=${cls(tab === 'comments' && 'on')} onClick=${() => setTab('comments')}>
+        ${count ? `${count} ${count === 1 ? 'Comment' : 'Comments'}` : 'Comments'}${count > 0 && open < count ? html`<span class="cp-open">${open} open</span>` : null}</button>
+      <button role="tab" aria-selected=${tab === 'info'} class=${cls(tab === 'info' && 'on')} onClick=${() => setTab('info')}>File information</button>
     </div>
-    <div class="cp-list" ref=${listRef}>
-      ${shown.length === 0 &&
-      html`<div class="cp-empty">
-        <${Icon} name="comment" size=${28} />
-        <p>${filter === 'all' ? (adapter.canComment ? 'No comments yet. Pause on a frame and leave the first note.' : 'No comments yet.') : 'Nothing here.'}</p>
-        ${filter === 'all' && adapter.canComment && p.canDraw && html`<p class="small">Press <kbd>A</kbd> to mark a spot on the frame and comment right there.</p>`}
-      </div>`}
-      ${shown.map((c) =>
-        c.kind === 'event'
-          ? html`<div class="c-event" key=${c.id}><${Icon} name=${c.body.startsWith('approved') ? 'checkCircle' : 'alert'} size=${15} /><span><b>${c.authorName}</b> ${c.body}</span><span class="muted-text">${timeAgo(c.createdAt)}</span></div>`
-          : html`<${CommentItem} key=${c.id} c=${c} replies=${replies(c.id)} ...${{ adapter, version, reload, fps, tcMode, timed }}
-              selected=${c.id === selectedId} onSelect=${() => onSelect(c)} areaNum=${areaNums[c.id]}
-              hovered=${c.id === hoverId} onHover=${c.area && setHoverId ? (on) => setHoverId(on ? c.id : null) : null} />`
-      )}
-    </div>
-    ${adapter.canComment ? html`<${Composer} ...${p} />` : html`<div class="cp-readonly">Commenting is turned off for this link.</div>`}
+    ${tab === 'info'
+      ? html`<${FileInfo} version=${version} versionCount=${p.versionCount} fps=${fps} />`
+      : html`<div class="cp-tools">
+            <button class="btn btn-sm btn-quiet" onClick=${pick('Sort by', SORTS, sort, (k) => (localStorage.setItem('cutroom_sort', k), setSort(k)))}>${SORTS[sort]}<${Icon} name="chevDown" size=${13} /></button>
+            ${search !== null
+              ? html`<label class="cp-search"><${Icon} name="search" size=${14} /><input autofocus placeholder="Search comments" value=${search}
+                  onInput=${(e) => setSearch(e.target.value)} onKeyDown=${(e) => e.key === 'Escape' && (e.stopPropagation(), setSearch(null))} />
+                  <button class="icon-btn sm" onClick=${() => setSearch(null)} aria-label="Close search"><${Icon} name="x" size=${14} /></button></label>`
+              : html`<span class="cp-spacer"></span><button class="icon-btn sm" onClick=${() => setSearch('')} title="Search comments" aria-label="Search comments"><${Icon} name="search" size=${16} /></button>`}
+            ${adapter.role === 'owner' && html`<button class="icon-btn sm" onClick=${exportMenu} title="Export comments" aria-label="Export comments"><${Icon} name="download" size=${16} /></button>`}
+            <button class=${cls('btn btn-sm btn-quiet', filter !== 'all' && 'on')} onClick=${pick('Show', FILTERS, filter, setFilter)} title="Which comments to show">${FILTERS[filter]}<${Icon} name="chevDown" size=${13} /></button>
+          </div>
+          <div class="cp-list" ref=${listRef}>
+            ${shown.length === 0 &&
+            html`<div class="cp-empty">
+              <${Icon} name=${q ? 'search' : 'comment'} size=${28} />
+              <p>${q ? `No comments match “${search.trim()}”.` : filter === 'all' ? (adapter.canComment ? 'No comments yet. Pause on a frame and leave the first note.' : 'No comments yet.') : 'Nothing here.'}</p>
+              ${!q && filter === 'all' && adapter.canComment && p.canDraw && html`<p class="small">Press <kbd>A</kbd> to mark a spot on the frame and comment right there.</p>`}
+            </div>`}
+            ${shown.map((c) =>
+              c.kind === 'event'
+                ? html`<div class="c-event" key=${c.id}><${Icon} name=${c.body.startsWith('approved') ? 'checkCircle' : 'alert'} size=${15} /><span><b>${c.authorName}</b> ${c.body}</span><span class="muted-text">${timeAgo(c.createdAt)}</span></div>`
+                : html`<${CommentItem} key=${c.id} c=${c} replies=${replies(c.id)} ...${{ adapter, version, reload, fps, tcMode, timed }}
+                    selected=${c.id === selectedId} onSelect=${() => onSelect(c)} areaNum=${areaNums[c.id]}
+                    hovered=${c.id === hoverId} onHover=${c.area && setHoverId ? (on) => setHoverId(on ? c.id : null) : null} />`
+            )}
+          </div>
+          ${adapter.canComment ? html`<${Composer} ...${p} />` : html`<div class="cp-readonly">Commenting is turned off for this link.</div>`}`}
   </aside>`;
+}
+
+// "Alex uploaded 1d ago" with the note for this version and the faces of everyone who commented.
+function VersionNote({ adapter, version, comments, reload }) {
+  const who = adapter.uploader();
+  const [editing, setEditing] = useState(false);
+  const [more, setMore] = useState(false);
+  const [note, setNote] = useState(version.note || '');
+  const canEdit = !!adapter.saveNote;
+  const people = [];
+  const seen = new Set();
+  for (const c of comments) {
+    if (c.kind !== 'comment') continue;
+    const k = c.isOwner ? 'owner' : c.authorName;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    people.push(c);
+  }
+  const long = note.length > 180 || note.split('\n').length > 3;
+  const save = async (text) => {
+    try {
+      await adapter.saveNote(version.id, text);
+      setNote(text.trim());
+      setEditing(false);
+      reload?.();
+    } catch (e) {
+      toastError(e);
+    }
+  };
+  return html`<div class="vnote">
+    <div class="vnote-head">
+      <${Avatar} name=${who.name} owner src=${who.avatar} size=${22} />
+      <span class="vnote-who"><b>${who.name}</b> <span class="muted-text">uploaded ${timeAgo(version.createdAt)}</span></span>
+      ${canEdit && !editing && html`<button class="icon-btn sm" onClick=${() => setEditing(true)} title=${note ? 'Edit note' : 'Add a note for reviewers'} aria-label="Edit note"><${Icon} name="pencil" size=${14} /></button>`}
+    </div>
+    ${editing
+      ? html`<${InlineEditor} initial=${note} placeholder="What changed in this version? Reviewers see this note." saveLabel="Save note" allowEmpty onCancel=${() => setEditing(false)} onSave=${save} />`
+      : note
+        ? html`<div class=${cls('vnote-text', long && !more && 'clamped')}>${note}</div>
+            ${long && html`<button class="link-btn vnote-more" onClick=${() => setMore(!more)}>${more ? 'Show less' : 'Show more'}<${Icon} name=${more ? 'minus' : 'plus'} size=${12} /></button>`}`
+        : canEdit && html`<button class="link-btn vnote-add" onClick=${() => setEditing(true)}><${Icon} name="plus" size=${13} />Add a note for reviewers</button>`}
+    ${people.length > 0 &&
+    html`<div class="vnote-people" title=${people.map((c) => c.authorName).join(', ')}>
+      ${people.slice(0, 6).map((c) => html`<${Avatar} key=${c.id} name=${c.authorName} owner=${c.isOwner} src=${c.authorAvatar} size=${24} />`)}
+      ${people.length > 6 && html`<span class="vnote-more-people">+${people.length - 6}</span>`}
+    </div>`}
+  </div>`;
+}
+
+function FileInfo({ version: v, versionCount, fps }) {
+  const kind = { video: 'Video', image: 'Image', audio: 'Audio', pdf: 'PDF', other: 'File' }[v.kind] || 'File';
+  const rows = [
+    ['Name', v.fileName],
+    ['Type', `${kind}${v.mime ? ` (${v.mime})` : ''}`],
+    ['Size', fmtBytes(v.size)],
+    v.duration && ['Length', fmtDuration(v.duration)],
+    v.width && v.height && ['Resolution', `${v.width} × ${v.height}`],
+    v.kind === 'video' && ['Frame rate', `${fmtFps(v.fps || fps)} fps${v.fps ? '' : ' (assumed)'}`],
+    ['Version', `V${v.number}${versionCount > 1 ? ` of ${versionCount}` : ''}`],
+    ['Uploaded', fullDate(v.createdAt)],
+    !v.playable && (v.kind === 'video' || v.kind === 'image') && ['Preview', "This format can't be played in a browser. Download it to view."],
+  ].filter(Boolean);
+  return html`<dl class="file-info">${rows.map(([k, val]) => html`<div key=${k}><dt>${k}</dt><dd title=${val}>${val}</dd></div>`)}</dl>`;
 }
 
 function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed, selected, onSelect, areaNum, hovered, onHover }) {
@@ -96,6 +169,15 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
       reload();
     } catch (e) {
       toastError(e);
+    }
+  };
+  const like = async (e) => {
+    e.stopPropagation();
+    try {
+      await adapter.likeComment(c.id);
+      reload();
+    } catch (err) {
+      if (err.message !== 'cancelled') toastError(err);
     }
   };
   const toggleDone = async (e) => {
@@ -149,6 +231,7 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
         </div>`
       )}
     </div>`}
+    <div class="c-actions">
     ${adapter.canComment &&
     (replying
       ? html`<${InlineEditor} placeholder="Write a reply…" saveLabel="Reply" onCancel=${() => setReplying(false)} onSave=${async (body) => {
@@ -162,16 +245,20 @@ function CommentItem({ c, replies, adapter, version, reload, fps, tcMode, timed,
           }
         }} />`
       : html`<button class="link-btn reply-btn" onClick=${(e) => (e.stopPropagation(), setReplying(true))}><${Icon} name="reply" size=${13} />Reply</button>`)}
+    ${!replying && adapter.likeComment &&
+    html`<button class=${cls('link-btn like-btn', c.liked && 'on')} onClick=${like} aria-pressed=${String(!!c.liked)}
+      title=${c.likes ? `Liked by ${c.likedBy.join(', ')}` : 'Like'} aria-label=${c.liked ? 'Unlike' : 'Like'}><${Icon} name="thumb" size=${13} />${c.likes > 0 ? c.likes : ''}</button>`}
+    </div>
   </div>`;
 }
 
-function InlineEditor({ initial = '', placeholder = '', saveLabel = 'Save', onSave, onCancel }) {
+function InlineEditor({ initial = '', placeholder = '', saveLabel = 'Save', onSave, onCancel, allowEmpty = false }) {
   const [v, setV] = useState(initial);
   const [busy, setBusy] = useState(false);
   const ref = useRef();
   useEffect(() => ref.current?.focus(), []);
   const save = async () => {
-    if (!v.trim() || busy) return;
+    if ((!v.trim() && !allowEmpty) || busy) return;
     setBusy(true);
     await onSave(v.trim());
     setBusy(false);
@@ -185,7 +272,7 @@ function InlineEditor({ initial = '', placeholder = '', saveLabel = 'Save', onSa
         }
         if (e.key === 'Escape') onCancel();
       }}></textarea>
-    <div class="ie-actions"><button class="btn btn-sm btn-quiet" onClick=${onCancel}>Cancel</button><button class="btn btn-sm btn-primary" disabled=${!v.trim() || busy} onClick=${save}>${saveLabel}</button></div>
+    <div class="ie-actions"><button class="btn btn-sm btn-quiet" onClick=${onCancel}>Cancel</button><button class="btn btn-sm btn-primary" disabled=${(!v.trim() && !allowEmpty) || busy} onClick=${save}>${saveLabel}</button></div>
   </div>`;
 }
 

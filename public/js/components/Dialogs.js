@@ -16,7 +16,7 @@ function ShareForm({ close, target, existing }) {
   const [f, setF] = useState(() =>
     existing
       ? { ...existing, password: '', usePassword: existing.hasPassword, expiry: 'keep' }
-      : { name: target.name, allowComments: true, allowApprove: true, allowDownload: true, showVersions: true, usePassword: false, password: '', expiry: '' }
+      : { name: target.name, allowComments: true, allowApprove: true, allowDownload: true, showVersions: true, watermark: false, watermarkText: '', usePassword: false, password: '', expiry: '' }
   );
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(null);
@@ -27,7 +27,7 @@ function ShareForm({ close, target, existing }) {
     if (f.usePassword && !f.password && !(existing && existing.hasPassword)) return toast('Enter a password, or turn the password off', 'error');
     setBusy(true);
     try {
-      const body = { name: f.name, allowComments: f.allowComments, allowApprove: f.allowApprove, allowDownload: f.allowDownload, showVersions: f.showVersions };
+      const body = { name: f.name, allowComments: f.allowComments, allowApprove: f.allowApprove, allowDownload: f.allowDownload, showVersions: f.showVersions, watermark: f.watermark, watermarkText: f.watermarkText };
       if (!f.usePassword) body.password = '';
       else if (f.password) body.password = f.password;
       if (f.expiry !== 'keep') body.expiresAt = f.expiry ? Date.now() + Number(f.expiry) : null;
@@ -70,8 +70,11 @@ function ShareForm({ close, target, existing }) {
         <${Toggle} label="Allow approvals" hint="Reviewers can approve or request changes" checked=${f.allowApprove} onChange=${set('allowApprove')} />
         <${Toggle} label="Allow downloads" hint="Reviewers can download the original files" checked=${f.allowDownload} onChange=${set('allowDownload')} />
         <${Toggle} label="Show all versions" hint="Off: reviewers only see the newest version" checked=${f.showVersions} onChange=${set('showVersions')} />
+        <${Toggle} label="Watermark" hint="Shows each viewer's name, the date and their internet address over the picture" checked=${f.watermark} onChange=${set('watermark')} />
         <${Toggle} label="Password protect" checked=${f.usePassword} onChange=${set('usePassword')} />
       </div>
+      ${f.watermark && html`<label class="field"><span>Watermark line <em>(blank: “Property of” and the project's name)</em></span>
+        <input value=${f.watermarkText} maxlength="80" placeholder="e.g. Confidential: do not share" onInput=${(e) => set('watermarkText')(e.target.value)} /></label>`}
       ${f.usePassword && html`<label class="field"><span>Password${existing?.hasPassword ? ' (leave blank to keep the current one)' : ''}</span><input type="text" autocomplete="off" value=${f.password} maxlength="100" onInput=${(e) => set('password')(e.target.value)} /></label>`}
       <label class="field"><span>Link expires</span>
         <select value=${f.expiry} onChange=${(e) => set('expiry')(e.target.value)}>

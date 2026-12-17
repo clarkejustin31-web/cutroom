@@ -1,14 +1,14 @@
 // Routes for clients who open a review link. No account needed.
 import crypto from 'node:crypto';
 import express from 'express';
-import { q } from '../db.js';
+import { q, getSetting } from '../db.js';
 import { shareUnlocked, unlockShare, verifyPassword, rateLimit, ownerFromReq } from '../auth.js';
 import { notify, notifyView } from '../notify.js';
-import { decodeAvatar, setReviewerAvatar, reviewerProfile, reviewerAvatarUrl } from '../avatars.js';
+import { decodeAvatar, setReviewerAvatar, reviewerProfile, reviewerAvatarUrl, ownerAvatarUrl } from '../avatars.js';
 import { httpError, newId, cleanName } from '../util.js';
 import {
   getProject, getFolder, getAsset, getVersion, getComment, folderChain, listAssets, listFolders,
-  versionList, commentList, cleanCommentInput, latestVersionId, assetCardById, touchAsset, touchProject,
+  versionList, commentList, cleanCommentInput, latestVersionId, assetCardById, touchAsset, touchProject, toggleLike,
 } from '../model.js';
 
 export const review = express.Router({ mergeParams: true });
@@ -78,7 +78,7 @@ function reviewCard(s, a) {
   return s.show_versions ? out : { ...out, versionCount: 1, current: { ...a.current, number: 1 } };
 }
 
-function shareInfo(s, unlocked) {
+function shareInfo(s, unlocked, req) {
   // A locked link reveals nothing about what is behind it.
   if (s.password_hash && !unlocked) {
     return { name: '', title: 'Protected review', projectName: 'Protected review', scope: s.scope, needPassword: true };
@@ -99,6 +99,10 @@ function shareInfo(s, unlocked) {
     allowComments: !!s.allow_comments,
     allowApprove: !!s.allow_approve,
     showVersions: !!s.show_versions,
+    // Who shared it, for the "… uploaded 1d ago" line above a version's note.
+    owner: { name: getSetting('owner_name') || 'Owner', avatar: ownerAvatarUrl() },
+    // Drawn over the picture so a screen recording shows who watched it, when and from where.
+    watermark: s.watermark ? { text: s.watermark_text || `Property of ${p.name}`, ip: req?.ip ? String(req.ip).replace(/^::ffff:/, '') : null } : null,
     needPassword: !!s.password_hash && !unlocked,
   };
 }
@@ -113,7 +117,7 @@ review.get('/', (req, res) => {
     touchProject(req.share.project_id); // a client still watching means the project is still in use
     notifyView(req.share, reviewerHash(req), headerName(req));
   }
-  res.json({ share: shareInfo(req.share, unlocked) });
+  res.json({ share: shareInfo(req.share, unlocked, req) });
 });
 
 review.post('/unlock', async (req, res) => {
@@ -121,7 +125,7 @@ review.post('/unlock', async (req, res) => {
   rateLimit(`unlock:${req.share.id}`, 60); // all guesses on this link, from anywhere
   if (!(await verifyPassword(String(req.body.password || ''), req.share.password_hash))) throw httpError(403, 'Wrong password');
   unlockShare(res, req.share);
-  res.json({ share: shareInfo(req.share, true) });
+  res.json({ share: shareInfo(req.share, true, req) });
 });
 
 review.use(requireUnlocked);
@@ -216,6 +220,17 @@ review.post('/versions/:vid/comments', (req, res) => {
   const a = getAsset(v.asset_id);
   notify({ kind: parentId ? 'reply' : 'comment', actor: who.name, actorKey: who.key, projectId: a.project_id, assetId: a.id, versionId: v.id, commentId: id, shareId: s.id, body: c.body });
   res.json({ id });
+});
+
+// A thumbs-up from a reviewer. Needs the name they comment under, like a comment does.
+review.post('/comments/:cid/like', (req, res) => {
+  const c = getComment(req.params.cid);
+  scopedVersion(req.share, c.version_id);
+  if (c.kind !== 'comment') throw httpError(400, 'Only comments can be liked');
+  const key = reviewerHash(req);
+  if (!key) throw httpError(400, 'Missing reviewer key');
+  rateLimit(`like:${req.share.id}:${req.ip}`, 120, 60 * 1000);
+  res.json({ liked: toggleLike(c.id, key, headerName(req) || 'Guest') });
 });
 
 function ownComment(req) {

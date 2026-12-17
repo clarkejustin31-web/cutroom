@@ -13,7 +13,7 @@ function Login({ session }) {
   const [msg, setMsg] = useState('');
   return html`<div class="login">
     <div class="login-card">
-      <img src="/favicon.svg" alt="" width="48" height="48" />
+      <img src="/icon-96.png" alt="" width="48" height="48" />
       <h1>Cutroom</h1>
       <p class="muted-text">Video review and approval, stored in your Google Drive.</p>
       ${session.mode === 'drive'

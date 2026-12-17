@@ -99,7 +99,7 @@ const sendPage = (res, html) => {
 app.get('/privacy', (req, res) => sendPage(res, privacyPage()));
 app.get('/terms', (req, res) => sendPage(res, termsPage()));
 app.get('/robots.txt', (req, res) =>
-  res.type('text/plain').send(`User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /css/site.css\nAllow: /favicon.svg\nDisallow: /\nSitemap: ${config.publicUrl}/sitemap.xml\n`)
+  res.type('text/plain').send(`User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /css/site.css\nAllow: /favicon.ico\nAllow: /favicon-32.png\nAllow: /favicon-48.png\nAllow: /icon-96.png\nAllow: /apple-touch-icon.png\nDisallow: /\nSitemap: ${config.publicUrl}/sitemap.xml\n`)
 );
 app.get('/sitemap.xml', (req, res) =>
   res.type('application/xml').send(

@@ -62,13 +62,15 @@ function layout({ title, description, body, path = '/', home = false }) {
 <meta property="og:type" content="website">
 <meta property="og:url" content="${esc(canonical)}">
 <meta name="theme-color" content="#04060b">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/favicon-48.png" sizes="48x48" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/css/site.css">
 </head>
 <body id="top"${home ? ' class="home"' : ''}>
 ${home ? '' : `<header class="site-header">
   <div class="wrap header-row">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"><span>Cutroom</span></a>
+    <a class="brand" href="/"><img src="/icon-96.png" alt="" width="28" height="28"><span>Cutroom</span></a>
     <nav class="site-nav">
       <a href="/#about">About</a>
       <a class="nav-signin" href="/auth/google">Sign in</a>
@@ -78,7 +80,7 @@ ${home ? '' : `<header class="site-header">
 ${body}
 <footer class="site-footer">
   <div class="wrap footer-row">
-    <div class="footer-brand"><img src="/favicon.svg" alt="" width="22" height="22"><span>Cutroom</span></div>
+    <div class="footer-brand"><img src="/icon-96.png" alt="" width="22" height="22"><span>Cutroom</span></div>
     <nav>
       <a href="/privacy">Privacy Policy</a>
       <a href="/terms">Terms of Service</a>
@@ -92,7 +94,8 @@ ${body}
 }
 
 // ---------------- home ----------------
-// The first screen is only the name, a short tagline and the sign-in button. Everything
+// The first screen is a split: sign-in on the left, the tagline and a small looping picture of a
+// review (a note, a drawn box, a client's cursor, an approval) on the right. Everything
 // else (what Cutroom does, how it works, what happens to your data) sits below it, under
 // "About", because Google's reviewers need the home page itself to describe the app.
 export function homePage({ authError } = {}) {
@@ -111,17 +114,40 @@ export function homePage({ authError } = {}) {
     ['Get notes, then approval', 'Fix, upload V2 on top, repeat until it says Approved.'],
   ];
   const body = `<main>
-<section class="hero-min">
-  <div class="hero-center">
-    <img class="hero-logo" src="/favicon.svg" alt="" width="64" height="64">
-    <h1>Cutroom</h1>
-    <p class="tagline">Video review, simplified.</p>
-    ${authError ? `<div class="alert" role="alert">${esc(authError)}</div>` : ''}
-    ${googleButton('gsi-lg')}
+<section class="split">
+  <div class="split-left">
+    <a class="split-brand" href="/"><img src="/icon-96.png" alt="" width="30" height="30"><span>Cutroom</span></a>
+    <div class="signin">
+      <h1>Welcome</h1>
+      <p class="signin-sub">Sign in to continue to Cutroom.</p>
+      ${authError ? `<div class="alert" role="alert">${esc(authError)}</div>` : ''}
+      ${googleButton('gsi-dark')}
+      <p class="signin-note">Got a review link? Just open it. Reviewers don't need an account.</p>
+    </div>
+    <nav class="split-foot" aria-label="More">
+      <a href="#about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    </nav>
   </div>
-  <nav class="hero-foot" aria-label="More">
-    <a href="#about">About</a><span aria-hidden="true">·</span><a href="/privacy">Privacy</a><span aria-hidden="true">·</span><a href="/terms">Terms</a>
-  </nav>
+  <div class="split-right">
+    <div class="pitch">
+      <p class="pitch-q">Tired of paying for Pro just to get more storage?</p>
+      <h2 class="pitch-h">Your Google Drive<br><span>is the limit.</span></h2>
+      <p class="pitch-sub">Cutroom keeps every file in your own Drive. Nothing to upgrade.</p>
+    </div>
+    <div class="art" aria-hidden="true">
+      <div class="art-frame">
+        <div class="art-sky"></div><div class="art-hill"></div><div class="art-sun"></div>
+        <div class="art-box"></div>
+        <div class="art-bubble"><b>00:12:08</b>Warmer grade here?</div>
+        <div class="art-cursor">${icon('<path d="M5 3l14 7-6 2-2 6z" fill="currentColor"/>')}<span>Client</span></div>
+        <div class="art-ok">${icon(ICONS.check)}Approved</div>
+      </div>
+      <div class="art-timeline">
+        <div class="art-track"><div class="art-fill"></div><div class="art-head"></div></div>
+        <span class="art-m m1"></span><span class="art-m m2"></span><span class="art-m m3"></span>
+      </div>
+    </div>
+  </div>
 </section>
 
 <section id="about" class="about">

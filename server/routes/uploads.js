@@ -90,6 +90,11 @@ uploads.post('/:id/complete', async (req, res) => {
   const kind = kindOf(u.mime, u.file_name);
   const thumb = decodeImage(b.thumb, 1024 * 1024);
   const strip = decodeImage(b.filmstrip, 3 * 1024 * 1024);
+  // Waveform bars for audio cards, worked out in the uploader's browser.
+  const peaks =
+    kind === 'audio' && Array.isArray(b.peaks) && b.peaks.length >= 8 && b.peaks.length <= 128
+      ? b.peaks.map((x) => Math.round(Math.min(100, Math.max(0, Number(x) || 0)))).join(',')
+      : null;
 
   let assetId = u.asset_id;
   if (assetId && !q.get('SELECT id FROM assets WHERE id = ?', assetId)) assetId = null; // stack was deleted mid-upload
@@ -113,11 +118,11 @@ uploads.post('/:id/complete', async (req, res) => {
     }
     const pos = q.get('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM versions WHERE asset_id = ?', assetId).n;
     q.run(
-      `INSERT INTO versions(id, asset_id, position, storage_file_id, file_name, mime, kind, size, duration, width, height, fps, playable, thumb, filmstrip, filmstrip_frames, created_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO versions(id, asset_id, position, storage_file_id, file_name, mime, kind, size, duration, width, height, fps, playable, thumb, filmstrip, filmstrip_frames, peaks, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       versionId, assetId, pos, fileId, u.file_name, u.mime, kind, u.size,
       num(m.duration, 0, 1e7), num(m.width, 1, 100000), num(m.height, 1, 100000), num(m.fps, 1, 1000),
-      m.playable === false ? 0 : 1, thumb, strip, strip ? num(b.filmstripFrames, 1, 100) : null, t
+      m.playable === false ? 0 : 1, thumb, strip, strip ? num(b.filmstripFrames, 1, 100) : null, peaks, t
     );
     q.run("UPDATE uploads SET status = 'done', storage_file_id = ? WHERE id = ?", fileId, u.id);
     touchAsset(assetId);

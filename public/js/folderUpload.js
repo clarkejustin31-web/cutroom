@@ -71,13 +71,17 @@ export async function uploadItems(items, { projectId, folderId = null }) {
       method: 'POST',
       body: { projectId, parentId: folderId, paths: dirKeys.map((k) => k.split('/')) },
     });
+    // Files are queued per destination folder; each top-level folder you dropped is one transfer.
+    const stamp = Date.now().toString(36);
     const groups = new Map();
     for (const it of items) {
       const target = it.dirs.length ? folders[it.dirs.join('/')] || folderId : folderId;
-      if (!groups.has(target)) groups.set(target, []);
-      groups.get(target).push(it.file);
+      const top = it.dirs[0] || '';
+      const k = `${target}\n${top}`;
+      if (!groups.has(k)) groups.set(k, { fid: target, top, files: [] });
+      groups.get(k).files.push(it.file);
     }
-    for (const [fid, files] of groups) queueUploads(files, { projectId, folderId: fid });
+    for (const g of groups.values()) queueUploads(g.files, { projectId, folderId: g.fid, batch: g.top ? { id: `${stamp}:${g.top}`, name: g.top } : null });
   } catch (e) {
     toastError(e);
   }
